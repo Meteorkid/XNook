@@ -55,6 +55,12 @@ struct ExpandedPanelView: View {
     @State private var editorToolbarHeight: CGFloat = 0
     @State private var showsLayoutLibrary = false
     @State private var layoutProfiles: PanelLayoutProfileStore?
+    @State private var mediaHero: MediaHeroTransition?
+    @State private var mediaHeroProgress: CGFloat = 0
+    @State private var mediaHeroOverlayOpacity: Double = 1
+    @State private var mediaHeroPageOpacity: Double = 1
+    @State private var mediaHeroStarted = false
+    @State private var mediaHeroToken = 0
     /// 媒体卡片两端共用的坐标系：面板内容区左上角。
     ///
     /// 不能用 `.global`：它是**窗口内坐标**，而窗口换页时会居中缩放（800 ⇄ 460），
@@ -146,8 +152,20 @@ struct ExpandedPanelView: View {
                     ZStack(alignment: .topLeading) {
                         if selectedWidget == nil {
                             overviewPage
+                                .opacity(mediaHero == nil ? 1 : mediaHeroPageOpacity)
+                                .allowsHitTesting(mediaHero == nil)
                         } else if let selectedWidget {
                             detailPage(selectedWidget)
+                                .opacity(mediaHero == nil ? 1 : mediaHeroPageOpacity)
+                                .allowsHitTesting(mediaHero == nil)
+                        }
+                        if let mediaHero {
+                            MediaCardHeroView(mediaManager: mediaManager,
+                                              transition: mediaHero,
+                                              progress: mediaHeroProgress,
+                                              fill: moduleFill)
+                                .opacity(mediaHeroOverlayOpacity)
+                                .zIndex(4)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -160,6 +178,24 @@ struct ExpandedPanelView: View {
                             : (selectedWidget == .media ? true : nil)
                         guard let expected, let rect = frames[expected], rect.width > 1, rect.height > 1 else { return }
                         cardMorph.frames[expected] = rect
+                        startMediaHeroIfReady()
+                    }
+                    .onPreferenceChange(MediaCardPartFrameKey.self) { parts in
+                        guard !parts.isEmpty else { return }
+                        // 当前页只有一端存在：概览是 false，媒体详情是 true。
+                        let isDetail = selectedWidget == .media
+                        cardMorph.mediaParts[isDetail] = parts
+                        startMediaHeroIfReady()
+                    }
+                    .onChange(of: cardMorph.morph) { _, morph in
+                        guard let morph, let source = morph.sourceGeometry,
+                              !shouldReduceMotion else { return }
+                        beginMediaHero(source: source, toDetail: morph.toDetail)
+                    }
+                    .onChange(of: selectedWidget) { _, widget in
+                        if widget != nil, widget != .media, mediaHero != nil {
+                            cancelMediaHero()
+                        }
                     }
                 }
                 .padding(ExpandedPanelLayout.outerPadding)
@@ -505,6 +541,88 @@ struct ExpandedPanelView: View {
     /// 菜单里的 Picker 只能拿到 Binding，套一层让选择走同一条路径。
     private var selectionBinding: Binding<Widget?> {
         Binding(get: { selectedWidget }, set: { select($0) })
+    }
+
+    // MARK: - 媒体卡片英雄转场
+
+    /// 从共享几何起跳。物理页面会先隐藏，英雄层在源矩形上接管；
+    /// 详情页仍在后台完成布局，所以目标矩形一到就能继续。
+    private func beginMediaHero(source: MediaCardGeometry, toDetail: Bool) {
+        guard !shouldReduceMotion, source.card.width > 1, source.card.height > 1 else {
+            cancelMediaHero()
+            return
+        }
+        mediaHeroToken += 1
+        let token = mediaHeroToken
+        mediaHeroStarted = false
+        // 反向（详情→概览）的目标卡片在换页前就已经量好，而且布局没变；
+        // 直接拿旧几何起跳，不必等窗口扩宽后的新一轮测量。
+        let knownTarget = toDetail ? nil : cardMorph.mediaGeometry(forDetail: false)
+        mediaHero = MediaHeroTransition(source: source, target: knownTarget ?? source, toDetail: toDetail)
+        mediaHeroProgress = 0
+        mediaHeroOverlayOpacity = 1
+        mediaHeroPageOpacity = 0
+
+        if knownTarget != nil {
+            startMediaHeroIfReady()
+        } else {
+            // 目标端测量通常在同一轮布局里到达；给它一个短窗口，免得测量失败时页面一直透明。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [self] in
+                guard token == mediaHeroToken, !mediaHeroStarted else { return }
+                cancelMediaHero()
+            }
+        }
+    }
+
+    /// 两端几何都齐了才开始。由卡片/内部元素 preference 共同调用。
+    private func startMediaHeroIfReady() {
+        guard var hero = mediaHero, !mediaHeroStarted,
+              let target = cardMorph.mediaGeometry(forDetail: hero.toDetail),
+              target.card.width > 1, target.card.height > 1 else { return }
+
+        hero.target = target
+        mediaHero = hero
+        mediaHeroStarted = true
+        mediaHeroProgress = 0
+
+        let token = mediaHeroToken
+        withAnimation(IslandMotion.panelSwitch.animation) {
+            mediaHeroProgress = 1
+        }
+
+        // 弹簧在 response 时刻已经基本到位；页面可以在这里开始交叉淡入，
+        // 不必等到完整 settleDuration，否则卡片会先停在终点等半秒。
+        let settle = IslandMotion.panelSwitch.response
+        DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [self] in
+            guard token == mediaHeroToken, mediaHeroStarted else { return }
+            finishMediaHero(token: token)
+        }
+    }
+
+    /// 终点已经由英雄层画好；真实页面在最后 0.16s 淡入，附加信息（进度、歌词）跟着出现。
+    private func finishMediaHero(token: Int) {
+        guard token == mediaHeroToken, mediaHero != nil else { return }
+        withAnimation(.easeOut(duration: 0.16)) {
+            mediaHeroOverlayOpacity = 0
+            mediaHeroPageOpacity = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [self] in
+            guard token == mediaHeroToken else { return }
+            mediaHero = nil
+            mediaHeroStarted = false
+            mediaHeroProgress = 0
+            mediaHeroOverlayOpacity = 1
+            mediaHeroPageOpacity = 1
+        }
+    }
+
+    private func cancelMediaHero() {
+        mediaHeroToken += 1
+        mediaHeroStarted = false
+        mediaHero = nil
+        mediaHeroProgress = 0
+        mediaHeroOverlayOpacity = 1
+        mediaHeroPageOpacity = 1
     }
 
     private var overview: some View {
@@ -896,20 +1014,29 @@ struct PanelWidgetGrid: Layout {
 final class PanelCardMorphStore: ObservableObject {
     struct Morph: Equatable {
         let source: CGRect
+        let sourceGeometry: MediaCardGeometry?
         let toDetail: Bool
     }
 
     /// key 用 `isDetail` 区分：false 是概览网格里的卡片，true 是详情页里的卡片。
     @Published var frames: [Bool: CGRect] = [:]
+    /// 媒体卡内部的封面/信息/控制矩形，坐标系是 `MediaWidgetView` 的局部坐标。
+    @Published var mediaParts: [Bool: [MediaCardPart: CGRect]] = [:]
     @Published var morph: Morph?
 
     /// 换页前调用。`toDetail` 为 nil 表示这次不是媒体卡片的进出（例如切到日历）。
     func beginTransition(toDetail: Bool?) {
         switch toDetail {
         case .some(true):
-            morph = frames[false].map { Morph(source: $0, toDetail: true) }
+            let geometry = mediaGeometry(forDetail: false)
+            morph = frames[false].map {
+                Morph(source: $0, sourceGeometry: geometry, toDetail: true)
+            }
         case .some(false):
-            morph = frames[true].map { Morph(source: $0, toDetail: false) }
+            let geometry = mediaGeometry(forDetail: true)
+            morph = frames[true].map {
+                Morph(source: $0, sourceGeometry: geometry, toDetail: false)
+            }
         case .none:
             morph = nil
         }
@@ -921,5 +1048,19 @@ final class PanelCardMorphStore: ObservableObject {
     func source(forDetail isDetail: Bool) -> CGRect? {
         guard let morph, morph.toDetail == isDetail else { return nil }
         return morph.source
+    }
+
+    /// 把局部元素矩形换算到面板内容区坐标。卡片内容相对卡片外框有 `cardPadding`。
+    func mediaGeometry(forDetail isDetail: Bool) -> MediaCardGeometry? {
+        guard let card = frames[isDetail], card.width > 1, card.height > 1,
+              let localParts = mediaParts[isDetail], !localParts.isEmpty else { return nil }
+        let contentOrigin = CGPoint(
+            x: card.minX + ExpandedPanelLayout.cardPadding,
+            y: card.minY + ExpandedPanelLayout.cardPadding
+        )
+        let parts = localParts.mapValues {
+            $0.offsetBy(dx: contentOrigin.x, dy: contentOrigin.y)
+        }
+        return MediaCardGeometry(card: card, parts: parts)
     }
 }

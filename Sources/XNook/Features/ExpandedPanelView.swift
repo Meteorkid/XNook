@@ -60,6 +60,7 @@ struct ExpandedPanelView: View {
     @State private var mediaHeroPageOpacity: Double = 1
     @State private var mediaHeroStarted = false
     @State private var mediaHeroToken = 0
+    @Namespace private var navSelectionNamespace
     /// 媒体卡片两端共用的坐标系：面板内容区左上角。
     ///
     /// 不能用 `.global`：它是**窗口内坐标**，而窗口换页时会居中缩放（800 ⇄ 460），
@@ -358,43 +359,22 @@ struct ExpandedPanelView: View {
 
     private var navigation: some View {
         Group {
-            if selectedWidget != nil {
-                Button {
-                    guard !notesManager.isEditing || notesManager.closeEditor() else { return }
-                    select(nil)
-                } label: {
-                    HStack(spacing: usesCompactDetailHeader ? 4 : 8) {
-                        Image(systemName: "square.grid.2x2")
-                        Text(L10n.panelOverview).lineLimit(1)
-                    }
-                        .font(.system(size: usesCompactDetailHeader ? 12 : IslandTokens.Font.body, weight: .medium))
-                        .padding(.horizontal, usesCompactDetailHeader ? 4 : 8)
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(L10n.panelBack)
-                .accessibilityLabel(L10n.panelOverview)
-                .accessibilityIdentifier("expandedPanelOverview")
-                .expandedPanelDebugFrame(id: "expandedPanelOverview")
+            if usesCompactDetailHeader {
+                navigationMenu
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: IslandTokens.Spacing.compact) {
-                        Text("Nook")
-                            .font(.system(size: IslandTokens.Font.title, weight: .semibold, design: .rounded))
-                        navigationButtons(showsTitles: true)
-                    }
+                // 概览与详情使用**同一棵**导航树：标签不增不减，布局不重建。
+                // 选中胶囊用 matchedGeometryEffect 在「概览 → 媒体」之间连续滑动，
+                // 这样顶部选中态和下方卡片走同一条 0.42s 曲线，不会抢先跳到终点。
+                navigationButtons(showsTitles: true)
                     .fixedSize(horizontal: true, vertical: false)
-                    navigationButtons(showsTitles: true)
-                        .fixedSize(horizontal: true, vertical: false)
-                    navigationButtons(showsTitles: false)
-                        .fixedSize(horizontal: true, vertical: false)
-                    navigationMenu
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // 与 MediaCardHeroView 的 `1 - (1-t)^3` 完全同一条曲线，
+        // 顶部胶囊的位移和下方卡片的位移看起来是同一个动作。
+        .animation(shouldReduceMotion ? nil : .timingCurve(0.33, 1, 0.68, 1,
+                                                          duration: IslandMotion.mediaHeroDuration),
+                   value: selectedWidget)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("expandedPanelNavigation")
         .disabled(layoutEditor.isEditing)
@@ -450,13 +430,20 @@ struct ExpandedPanelView: View {
             .font(.system(size: IslandTokens.Font.body, weight: .medium))
             .padding(.horizontal, showsTitle ? 8 : 0)
             .frame(minWidth: 28, minHeight: 28)
-            .background(isSelected ? IslandStyle.insetFill(for: colorScheme) : .clear)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: IslandTokens.Radius.control)
+                        .fill(IslandStyle.insetFill(for: colorScheme))
+                        .matchedGeometryEffect(id: "navSelection", in: navSelectionNamespace)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: IslandTokens.Radius.control))
             .fixedSize()
         }
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
+        .accessibilityIdentifier(widget == nil ? "expandedPanelOverview" : "expandedPanelNav-\(widget!.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -564,6 +551,7 @@ struct ExpandedPanelView: View {
     /// 一次求值，详情卡片首帧就带着正确的 source；晚一拍补的话首帧已经是终态，动画整段不会出现。
     private func select(_ widget: Widget?) {
         guard widget != selectedWidget else { return }
+        if widget == nil, notesManager.isEditing, !notesManager.closeEditor() { return }
         let morph = cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil),
                                               sourcePanelWidth: panelWidth)
         // 必须在改 `selectedWidget` 之前把英雄层状态写进去：否则新详情页会先以

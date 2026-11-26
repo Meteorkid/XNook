@@ -44,6 +44,14 @@ struct ExpandedPanelView: View {
     var pendingTasks: PendingTaskCoordinator? = nil
     var activityCoordinator: PanelActivityCoordinator? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
+    /// 换页开始（英雄层已建立，但还没真正起跳）与真正起跳/结束。
+    /// 顶部导航和工具栏等到起跳那一帧再收，不能跟着 selectedWidget 抢跑。
+    var mediaPanelArmed: Bool = false
+    var onMediaHeroArmed: () -> Void = {}
+    var onMediaHeroStarted: () -> Void = {}
+    var onMediaHeroEnded: () -> Void = {}
+    /// 外壳统一驱动的英雄层进度。
+    var heroProgress: CGFloat = 0
     @State private var showsFallbackInbox = false
     @State private var layoutEditor = PanelLayoutEditingSession()
     @State private var layoutSelection: PanelModuleID = .media
@@ -60,6 +68,8 @@ struct ExpandedPanelView: View {
     @State private var mediaHeroPageOpacity: Double = 1
     @State private var mediaHeroStarted = false
     @State private var mediaHeroToken = 0
+    @State private var navSelectionWidget: Widget?
+    @State private var navSelectionIsCustom = false
     @Namespace private var navSelectionNamespace
     /// 媒体卡片两端共用的坐标系：面板内容区左上角。
     ///
@@ -102,7 +112,8 @@ struct ExpandedPanelView: View {
             MediaCardHeroView(mediaManager: mediaManager,
                               transition: mediaHero,
                               panelWidth: panelWidth,
-                              fill: moduleFill)
+                              fill: moduleFill,
+                              progress: heroProgress)
                 .opacity(mediaHeroOverlayOpacity)
         } else if let morph = cardMorph.morph, let source = morph.sourceGeometry {
             // 英雄层状态晚到时，先用同一份源几何画在第一帧；
@@ -117,7 +128,8 @@ struct ExpandedPanelView: View {
                     toDetail: morph.toDetail
                 ),
                 panelWidth: panelWidth,
-                fill: moduleFill
+                fill: moduleFill,
+                progress: 0
             )
             .opacity(mediaHeroOverlayOpacity)
         }
@@ -220,6 +232,13 @@ struct ExpandedPanelView: View {
                     .onChange(of: selectedWidget) { _, widget in
                         if widget != nil, widget != .media, mediaHero != nil {
                             cancelMediaHero()
+                        }
+                    }
+                    .onChange(of: heroProgress) { _, progress in
+                        // 第一帧真实位移时才切顶部选中胶囊，和面板/卡片同一帧。
+                        if navSelectionIsCustom, progress > 0.001 {
+                            navSelectionIsCustom = false
+                            navSelectionWidget = selectedWidget
                         }
                     }
                 }
@@ -332,6 +351,7 @@ struct ExpandedPanelView: View {
             }
             .frame(height: IslandTokens.Layout.headerHeight)
         }
+        .frame(width: headerDisplayWidth)
         .frame(height: IslandTokens.Layout.headerHeight + headerTopInset)
     }
 
@@ -357,6 +377,16 @@ struct ExpandedPanelView: View {
         PanelHeaderButton(icon: icon, title: help, reduceMotion: shouldReduceMotion, action: action)
     }
 
+    /// 换页还没真正起跳时顶部必须保持源宽度；否则 selectedWidget 一改，
+    /// 头部先按 460pt 排好，卡片却还在概览的源矩形里，看起来就是“上面先收回”。
+    private var headerDisplayWidth: CGFloat {
+        if !shouldReduceMotion, mediaPanelArmed,
+           let morph = cardMorph.morph, let source = morph.sourcePanelWidth {
+            return source + (panelWidth - source) * heroProgress
+        }
+        return panelWidth
+    }
+
     private var navigation: some View {
         Group {
             if usesCompactDetailHeader {
@@ -374,7 +404,7 @@ struct ExpandedPanelView: View {
         // 顶部胶囊的位移和下方卡片的位移看起来是同一个动作。
         .animation(shouldReduceMotion ? nil : .timingCurve(0.33, 1, 0.68, 1,
                                                           duration: IslandMotion.mediaHeroDuration),
-                   value: selectedWidget)
+                   value: navSelectionWidget)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("expandedPanelNavigation")
         .disabled(layoutEditor.isEditing)
@@ -421,7 +451,8 @@ struct ExpandedPanelView: View {
     }
 
     private func navigationButton(title: String, icon: String, widget: Widget?, showsTitle: Bool) -> some View {
-        let isSelected = selectedWidget == widget
+        let selection = navSelectionIsCustom ? navSelectionWidget : selectedWidget
+        let isSelected = selection == widget
         return Button { select(widget) } label: {
             HStack(spacing: IslandTokens.Spacing.inline) {
                 Image(systemName: icon)
@@ -552,8 +583,16 @@ struct ExpandedPanelView: View {
     private func select(_ widget: Widget?) {
         guard widget != selectedWidget else { return }
         if widget == nil, notesManager.isEditing, !notesManager.closeEditor() { return }
+        let previous = selectedWidget
         let morph = cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil),
                                               sourcePanelWidth: panelWidth)
+        if morph != nil {
+            navSelectionWidget = previous
+            navSelectionIsCustom = true
+        } else {
+            navSelectionWidget = widget
+            navSelectionIsCustom = false
+        }
         // 必须在改 `selectedWidget` 之前把英雄层状态写进去：否则新详情页会先以
         // `mediaHero == nil`、opacity 1 渲染一帧，直接闪现在终点，随后再跳回源矩形。
         if let morph, let source = morph.sourceGeometry, !shouldReduceMotion {
@@ -582,6 +621,7 @@ struct ExpandedPanelView: View {
         mediaHeroToken += 1
         let token = mediaHeroToken
         mediaHeroStarted = false
+        onMediaHeroArmed()
         // 反向（详情→概览）的目标卡片在换页前就已经量好，而且布局没变；
         // 直接拿旧几何起跳，不必等窗口扩宽后的新一轮测量。
         let knownTarget = toDetail ? nil : cardMorph.mediaGeometry(forDetail: false)
@@ -623,9 +663,10 @@ struct ExpandedPanelView: View {
         hero.targetReady = true
         mediaHero = hero
         mediaHeroStarted = true
+        onMediaHeroStarted()
 
-        // 进度由 `MediaCardHeroView` 的 TimelineView 从 0 开始逐帧计算；
-        // 父视图只负责在弹簧结束后让真实页面交叉淡入。
+        // 进度由外壳的统一时钟驱动，英雄层只负责按同一进度绘制；
+        // 父视图负责在弹簧结束后让真实页面交叉淡入。
         scheduleMediaHeroFinish(token: mediaHeroToken)
     }
 
@@ -650,6 +691,8 @@ struct ExpandedPanelView: View {
             guard token == mediaHeroToken else { return }
             mediaHero = nil
             mediaHeroStarted = false
+            navSelectionIsCustom = false
+            onMediaHeroEnded()
             cardMorph.morph = nil
             mediaHeroOverlayOpacity = 1
             mediaHeroPageOpacity = 1
@@ -659,6 +702,8 @@ struct ExpandedPanelView: View {
     private func cancelMediaHero() {
         mediaHeroToken += 1
         mediaHeroStarted = false
+        navSelectionIsCustom = false
+        onMediaHeroEnded()
         mediaHero = nil
         mediaHeroOverlayOpacity = 1
         mediaHeroPageOpacity = 1

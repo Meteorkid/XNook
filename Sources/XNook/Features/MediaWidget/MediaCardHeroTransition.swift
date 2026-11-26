@@ -23,67 +23,14 @@ struct MediaCardHeroView: View {
     /// 当前宽度换算，而不是等目标测量完成后再改一次几何，否则首帧会先落在终点。
     let panelWidth: CGFloat
     let fill: Color
-
-    @State private var startedAt: Date?
-    @State private var progressValue: CGFloat = 0
-    private static let ticker = Timer.publish(every: 1.0 / 120.0, on: .main, in: .common).autoconnect()
-
-    /// 缓出曲线。逐帧写进 `progressValue`，不能用 SwiftUI 隐式动画：插入英雄层和
-    /// 设 progress 会合并提交，首帧直接落在终点。缓出比弹簧更快到达稳态，但前半程
-    /// 走得更均匀，封面从概览矩形滑到详情矩形时不会“先猛冲、后停住”。
-    private func progress(at elapsed: TimeInterval) -> CGFloat {
-        let t = min(max(elapsed / IslandMotion.mediaHeroDuration, 0), 1)
-        let inverse = 1 - t
-        return CGFloat(1 - inverse * inverse * inverse)
-    }
-
-
-    /// 目标几何一到就起跳会被面板换宽/详情页首轮布局占住主线程，计时器在 0→0.15s
-    /// 之间完全不跑，恢复时 progress 已经接近 1，看起来还是一帧闪现。
-    /// 这里先确认主队列能在 1/120s 内回话，再记 `startedAt`，让动画从 0 开始。
-    private func armStartWhenMainRunLoopIsFree(attempt: Int = 0) {
-        guard startedAt == nil else { return }
-        guard attempt < 30 else {
-            startedAt = Date().addingTimeInterval(0.02)
-            progressValue = 0
-            return
-        }
-        let interval = 1.0 / 120.0
-        let scheduled = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [self] in
-            guard startedAt == nil else { return }
-            let lateness = Date().timeIntervalSince(scheduled) - interval
-            if lateness < 0.025 {
-                startedAt = Date().addingTimeInterval(0.02)
-                progressValue = 0
-            } else {
-                armStartWhenMainRunLoopIsFree(attempt: attempt + 1)
-            }
-        }
-    }
+    /// 进度由面板外壳统一驱动。英雄层不再自己计时：顶部、背景、卡片必须读同一个
+    /// 数字，否则某一边晚一帧就会重新出现“上面先收完、下面还在飞”。
+    let progress: CGFloat
 
     var body: some View {
-        heroBody(t: progressValue)
-        .onReceive(Self.ticker) { date in
-            guard transition.targetReady, let startedAt else {
-                progressValue = 0
-                return
-            }
-            let elapsed = date.timeIntervalSince(startedAt)
-            progressValue = elapsed <= 0 ? 0 : progress(at: elapsed)
-        }
-        .onAppear {
-            if transition.targetReady, startedAt == nil {
-                armStartWhenMainRunLoopIsFree()
-            }
-        }
-        .onChange(of: transition.targetReady) { _, ready in
-            if ready {
-                armStartWhenMainRunLoopIsFree()
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        heroBody(t: progress)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func heroBody(t rawT: CGFloat) -> some View {

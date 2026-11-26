@@ -46,6 +46,13 @@ struct NotchContentView: View {
                 legacyAutomaticallyFit: panelAutoSize), selectedWidget: selectedWidget)
     }
     @State private var expandedMeasurement: ExpandedPanelMeasurement?
+    /// 媒体换页：英雄层已建立 / 已真正起跳。背景形状和头部都等起跳再收。
+    @State private var mediaPanelArmed = false
+    /// 全面板唯一时钟：顶部、背景、卡片都读这里同一个 progress。
+    @State private var heroProgress: CGFloat = 0
+    @State private var heroStartedAt: Date?
+    @State private var heroPendingStart = false
+    private static let heroTicker = Timer.publish(every: 1.0 / 120.0, on: .main, in: .common).autoconnect()
     @State private var expandedResizeScheduled = false
     /// 最近一次被接受的实测内容高度。
     ///
@@ -126,6 +133,16 @@ struct NotchContentView: View {
     @AppStorage("hoverToExpandPanel") private var hoverToExpandPanel = SettingsDefaults.bool(for: "hoverToExpandPanel")
     @AppStorage("reduceMotion") private var reduceMotion = SettingsDefaults.bool(for: "reduceMotion")
     private var shouldReduceMotion: Bool { reduceMotion || systemReduceMotion }
+
+    /// 媒体换页时背景形状和顶部导航同拍收窄；非媒体换页仍走原弹簧。
+    private var panelShapeAnimation: Animation? {
+        guard !shouldReduceMotion else { return nil }
+        if cardMorph.morph != nil {
+            return .timingCurve(0.33, 1, 0.68, 1,
+                                duration: IslandMotion.mediaHeroDuration).delay(0.04)
+        }
+        return IslandMotion.panelSwitch.animation
+    }
     @AppStorage("showTickerLine") private var showTickerLine = SettingsDefaults.bool(for: "showTickerLine", fallback: true)
     @AppStorage("showLyrics") private var showLyrics = SettingsDefaults.bool(for: "showLyrics")
     @AppStorage("showLiveCaptions") private var showLiveCaptions = SettingsDefaults.bool(for: "showLiveCaptions")
@@ -311,6 +328,16 @@ struct NotchContentView: View {
         isExpanded ? expandedWidth : pillWidth
     }
 
+    /// 换页时背景形状不能先于卡片收窄：英雄层没起跳前保持源宽度，
+    /// 起跳后和卡片一起走同一条 0.42s 缓出。
+    private var displayedShapeWidth: CGFloat {
+        if !shouldReduceMotion, mediaPanelArmed,
+           let morph = cardMorph.morph, let source = morph.sourcePanelWidth {
+            return source + (shapeWidth - source) * heroProgress
+        }
+        return shapeWidth
+    }
+
     private var shapeHeight: CGFloat {
         isExpanded ? expandedHeight : collapsedTotalHeight
     }
@@ -415,18 +442,23 @@ struct NotchContentView: View {
                 x: jellyTrigger ? (jellySettled ? jellyScale.xSettle : jellyScale.xPop) : 1.0,
                 y: jellyTrigger ? (jellySettled ? jellyScale.ySettle : jellyScale.yPop) : 1.0
             )
-            .frame(width: shapeWidth, height: shapeHeight)
+            .frame(width: displayedShapeWidth, height: shapeHeight)
             // 换页时**内容的布局宽度**是硬切的（见 `select` 的注释），但背景形状这一层
             // 仍按换页弹簧收窄/放宽——用户看到的"面板在变形"就是这一层。
             // 内容宽度必须一帧到位，否则新页面的测量会被 `matches` 拒到动画结束；
             // 形状晚 0.28s 收敛没有副作用：窗口在这段时间里保留旧宽度，
             // 多出来的部分是透明的（`panelResizeHold`）。
-            .animation(shouldReduceMotion ? nil : IslandMotion.panelSwitch.animation, value: selectedWidget)
+            .animation(cardMorph.morph != nil ? nil : panelShapeAnimation, value: selectedWidget)
 
             // 展开内容
             if isExpanded || expandPending || collapseAnimating {
                 expandedContent
-                .frame(width: effectivePanelWidth,
+                // 换页期间内容容器的**可用宽度**也必须跟着背景形状走。
+                // 只改 header 自己的 frame 没用：外层 460pt 的 proposal 会把头部
+                // 夹回终宽，视觉上仍是「上面先收完、下面卡片还在飞」。
+                // 页面内容自身仍按 `panelWidth` 固定排布，这里只放宽外层画布。
+                .frame(width: cardMorph.morph != nil && mediaPanelArmed
+                       ? displayedShapeWidth : effectivePanelWidth,
                        height: isExpanded ? expandedHeight : 0, alignment: .top)
                 .opacity(showContent ? 1 : 0)
                 .allowsHitTesting(showContent)
@@ -539,6 +571,21 @@ struct NotchContentView: View {
                 if !notesManager.closeEditor() { selectedWidget = .notes }
             }
             reconcileExpandedMeasurement()
+        }
+        .onReceive(Self.heroTicker) { date in
+            if heroPendingStart {
+                // 不在目标刚就绪时记起点：那一拍主线程常被布局占住，等计时器
+                // 真正跑起来的第一帧再从头计，顶部/背景/卡片就会同帧从 0 出发。
+                heroPendingStart = false
+                heroStartedAt = date
+                heroProgress = 0
+                return
+            }
+            guard let start = heroStartedAt else { return }
+            let elapsed = max(0, date.timeIntervalSince(start))
+            let t = min(max(elapsed / IslandMotion.mediaHeroDuration, 0), 1)
+            let inverse = 1 - t
+            heroProgress = CGFloat(1 - inverse * inverse * inverse)
         }
         .onChange(of: notesManager.isEditing) { _, editing in
             if editing { selectedWidget = .notes }
@@ -963,7 +1010,9 @@ struct NotchContentView: View {
                                  height: max(current.height, incoming.height))
         panelResizeHoldToken += 1
         let token = panelResizeHoldToken
-        let delay = IslandMotion.settleDuration(for: IslandMotion.panelSwitch) + 0.06
+        let delay = cardMorph.morph != nil
+            ? IslandMotion.mediaHeroDuration + 0.30
+            : IslandMotion.settleDuration(for: IslandMotion.panelSwitch) + 0.06
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
             guard token == panelResizeHoldToken else { return }
             panelResizeHold = nil
@@ -1451,7 +1500,7 @@ struct NotchContentView: View {
             expandedMeasurement = accepted
             return
         }
-        withAnimation(IslandMotion.panelSwitch.animation) {
+        withAnimation(panelShapeAnimation) {
             expandedMeasurement = accepted
         }
     }
@@ -1515,7 +1564,12 @@ struct NotchContentView: View {
                     reconcileExpandedMeasurement()
                     if isExpanded { scheduleExpandedAutoHide() }
                 }
-            }
+            },
+            mediaPanelArmed: mediaPanelArmed,
+            onMediaHeroArmed: { mediaPanelArmed = true; heroProgress = 0; heroStartedAt = nil; heroPendingStart = false },
+            onMediaHeroStarted: { heroPendingStart = true },
+            onMediaHeroEnded: { mediaPanelArmed = false; heroProgress = 0; heroStartedAt = nil; heroPendingStart = false },
+            heroProgress: heroProgress
         )
         .environment(\.mediaSeekInteractionEnabled,
             expandedContentOnly || (isExpanded && showContent && isWindowVisible && !isEditingPanelLayout))

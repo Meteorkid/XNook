@@ -428,7 +428,6 @@ struct NotchContentView: View {
                 expandedContent
                 .frame(width: effectivePanelWidth,
                        height: isExpanded ? expandedHeight : 0, alignment: .top)
-                .clipped()
                 .opacity(showContent ? 1 : 0)
                 .allowsHitTesting(showContent)
                 .zIndex(1)
@@ -489,7 +488,8 @@ struct NotchContentView: View {
             .zIndex(0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .clipped()
+        // 媒体换页英雄层需要从概览旧矩形（可能落在收窄后的内容框之外）连续绘制；
+        // 这里不能再整体裁切，最终可见范围由根窗口负责。
         .contentShape(Rectangle())
         .contextMenu {
             Button(L10n.preferences) {
@@ -1344,7 +1344,8 @@ struct NotchContentView: View {
     private func select(_ widget: WidgetType?) {
         guard widget != selectedWidget else { return }
         // 先记形变起点、再改选中项：同一个 runloop 里合并成一次求值，新页面首帧才带得到 source。
-        cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil))
+        cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil),
+                                  sourcePanelWidth: effectivePanelWidth)
         selectedWidget = widget
     }
 

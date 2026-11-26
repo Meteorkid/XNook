@@ -91,7 +91,7 @@ struct MediaWidgetView: View {
         }
         .font(.system(size: 13))
         .frame(height: 24)
-        .mediaPartFrame(.header)
+        .mediaPartFrame(.header, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetHeader")
     }
 
@@ -143,7 +143,7 @@ struct MediaWidgetView: View {
                     .accessibilityLabel(title.isEmpty ? L10n.noTrack : title)
             }
         }
-        .mediaPartFrame(.artwork)
+        .mediaPartFrame(.artwork, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetArtwork")
         .expandedPanelDebugFrame(id: "gridWidgetMediaArtwork")
     }
@@ -176,7 +176,7 @@ struct MediaWidgetView: View {
                 .expandedPanelDebugFrame(id: "mediaWidgetArtist")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .mediaPartFrame(.info)
+        .mediaPartFrame(.info, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetInfo")
         .expandedPanelDebugFrame(id: "gridWidgetMediaTrack")
     }
@@ -205,7 +205,7 @@ struct MediaWidgetView: View {
         .foregroundStyle(.primary)
         .disabled(mediaManager.isWaitingForPreferredSource)
         .opacity(mediaManager.isWaitingForPreferredSource ? 0.4 : 1)
-        .mediaPartFrame(.controls)
+        .mediaPartFrame(.controls, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetControls")
         .expandedPanelDebugFrame(id: "gridWidgetMediaControls")
     }
@@ -397,12 +397,12 @@ struct MediaArtworkThumbnail: View {
 
 private extension View {
     /// 只在媒体卡内部量局部坐标，外层 `CardMorphIn` 的缩放不会污染这里。
-    func mediaPartFrame(_ part: MediaCardPart) -> some View {
+    func mediaPartFrame(_ part: MediaCardPart, isDetail: Bool) -> some View {
         background {
             GeometryReader { geometry in
                 Color.clear.preference(
                     key: MediaCardPartFrameKey.self,
-                    value: [part: geometry.frame(in: .named(MediaWidgetView.partSpace))]
+                    value: [isDetail: [part: geometry.frame(in: .named(MediaWidgetView.partSpace))]]
                 )
             }
         }

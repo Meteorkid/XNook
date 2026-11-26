@@ -86,6 +86,9 @@ enum IslandMotion {
     /// 和展开弹簧刻意分开：展开是「从刘海长出来」，需要一次回弹；换页只是同一块面板换内容，
     /// 形变距离通常只有一两百点，回弹会显得晃。这里取高 damping，只保留极轻的收尾。
     static let panelSwitch = Spring(response: 0.28, dampingFraction: 0.84)
+    /// 媒体卡封面/标题/按钮跨页滑动时长。比面板背景慢，让封面确实被看到“平移过去”，
+    /// 而不是在面板收窄的 0.28s 里被压缩成一闪。
+    static let mediaHeroDuration: TimeInterval = 0.42
 
     // MARK: - 时长推算
 

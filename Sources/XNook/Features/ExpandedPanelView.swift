@@ -56,7 +56,6 @@ struct ExpandedPanelView: View {
     @State private var showsLayoutLibrary = false
     @State private var layoutProfiles: PanelLayoutProfileStore?
     @State private var mediaHero: MediaHeroTransition?
-    @State private var mediaHeroProgress: CGFloat = 0
     @State private var mediaHeroOverlayOpacity: Double = 1
     @State private var mediaHeroPageOpacity: Double = 1
     @State private var mediaHeroStarted = false
@@ -89,6 +88,40 @@ struct ExpandedPanelView: View {
     @AppStorage("islandBackgroundStyle") private var backgroundStyle = SettingsDefaults.string(for: "islandBackgroundStyle")
 
     private var shouldReduceMotion: Bool { reduceMotion || systemReduceMotion }
+    /// 换页刚发生时 `mediaHero` 可能还没有进入本轮渲染，但 `cardMorph.morph`
+    /// 已经在同一事务里写入；先按 morph 把真实页面藏住，避免目标页闪现。
+    private var mediaPageOpacity: Double {
+        if mediaHero == nil, cardMorph.morph != nil, !mediaHeroStarted { return 0 }
+        return mediaHero == nil ? 1 : mediaHeroPageOpacity
+    }
+
+    @ViewBuilder
+    private var mediaHeroOverlay: some View {
+        if let mediaHero {
+            MediaCardHeroView(mediaManager: mediaManager,
+                              transition: mediaHero,
+                              panelWidth: panelWidth,
+                              fill: moduleFill)
+                .opacity(mediaHeroOverlayOpacity)
+        } else if let morph = cardMorph.morph, let source = morph.sourceGeometry {
+            // 英雄层状态晚到时，先用同一份源几何画在第一帧；
+            // 进度为 0 且目标未就绪，不会提前移动。
+            MediaCardHeroView(
+                mediaManager: mediaManager,
+                transition: MediaHeroTransition(
+                    source: source,
+                    sourcePanelWidth: morph.sourcePanelWidth,
+                    target: source,
+                    targetReady: false,
+                    toDetail: morph.toDetail
+                ),
+                panelWidth: panelWidth,
+                fill: moduleFill
+            )
+            .opacity(mediaHeroOverlayOpacity)
+        }
+    }
+
     private var usesCompactDetailHeader: Bool { selectedWidget != nil && panelWidth < 240 }
     private var showsLayoutEditorButton: Bool {
         layoutStore != nil && !layoutEditor.isEditing && !usesCompactDetailHeader
@@ -104,6 +137,7 @@ struct ExpandedPanelView: View {
     }
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
         VStack(spacing: 0) {
             header
                 .accessibilityElement(children: .contain)
@@ -152,45 +186,35 @@ struct ExpandedPanelView: View {
                     ZStack(alignment: .topLeading) {
                         if selectedWidget == nil {
                             overviewPage
-                                .opacity(mediaHero == nil ? 1 : mediaHeroPageOpacity)
+                                .opacity(mediaPageOpacity)
                                 .allowsHitTesting(mediaHero == nil)
                         } else if let selectedWidget {
                             detailPage(selectedWidget)
-                                .opacity(mediaHero == nil ? 1 : mediaHeroPageOpacity)
+                                // `mediaHero` 的写入即使和 `selectedWidget` 同一次事务，
+                                // 真正出现仍可能晚一两帧；这里用同步写入的 `cardMorph.morph`
+                                // 先把真实页面藏住，避免详情页先闪现在终点。
+                                .opacity(mediaPageOpacity)
                                 .allowsHitTesting(mediaHero == nil)
-                        }
-                        if let mediaHero {
-                            MediaCardHeroView(mediaManager: mediaManager,
-                                              transition: mediaHero,
-                                              progress: mediaHeroProgress,
-                                              fill: moduleFill)
-                                .opacity(mediaHeroOverlayOpacity)
-                                .zIndex(4)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .coordinateSpace(name: Self.cardSpace)
                     .onPreferenceChange(MediaCardFrameKey.self) { frames in
                         // 只收**当前页**那一端的测量。换页那一拍离场的卡片还会报一次
                         // 被压扁的矩形（详情页退场时实测 444x124），收进来就会污染下一段
                         // 转场的起点。
-                        let expected: Bool? = selectedWidget == nil ? false
-                            : (selectedWidget == .media ? true : nil)
-                        guard let expected, let rect = frames[expected], rect.width > 1, rect.height > 1 else { return }
-                        cardMorph.frames[expected] = rect
-                        startMediaHeroIfReady()
+                        var accepted = false
+                        for (isDetail, rect) in frames where rect.width > 1 && rect.height > 1 {
+                            cardMorph.frames[isDetail] = rect
+                            accepted = true
+                        }
+                        if accepted { scheduleMediaHeroStart() }
                     }
-                    .onPreferenceChange(MediaCardPartFrameKey.self) { parts in
-                        guard !parts.isEmpty else { return }
-                        // 当前页只有一端存在：概览是 false，媒体详情是 true。
-                        let isDetail = selectedWidget == .media
-                        cardMorph.mediaParts[isDetail] = parts
-                        startMediaHeroIfReady()
-                    }
-                    .onChange(of: cardMorph.morph) { _, morph in
-                        guard let morph, let source = morph.sourceGeometry,
-                              !shouldReduceMotion else { return }
-                        beginMediaHero(source: source, toDetail: morph.toDetail)
+                    .onPreferenceChange(MediaCardPartFrameKey.self) { partsByDetail in
+                        guard !partsByDetail.isEmpty else { return }
+                        for (isDetail, parts) in partsByDetail where !parts.isEmpty {
+                            cardMorph.mediaParts[isDetail] = parts
+                        }
+                        scheduleMediaHeroStart()
                     }
                     .onChange(of: selectedWidget) { _, widget in
                         if widget != nil, widget != .media, mediaHero != nil {
@@ -224,6 +248,12 @@ struct ExpandedPanelView: View {
                 if let measurement { onMeasurement(measurement) }
             }
         }
+        mediaHeroOverlay
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .zIndex(4)
+        }
+        // 几何与英雄层都放在面板根坐标里：它不随 ScrollView 的 contentOffset 移动。
+        .coordinateSpace(name: Self.cardSpace)
         .expandedPanelDebugCoordinateSpace()
         .onPreferenceChange(PanelEditorToolbarHeightKey.self) { height in
             guard height.isFinite, height >= 0, abs(editorToolbarHeight - height) > 0.5 else { return }
@@ -534,7 +564,14 @@ struct ExpandedPanelView: View {
     /// 一次求值，详情卡片首帧就带着正确的 source；晚一拍补的话首帧已经是终态，动画整段不会出现。
     private func select(_ widget: Widget?) {
         guard widget != selectedWidget else { return }
-        cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil))
+        let morph = cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil),
+                                              sourcePanelWidth: panelWidth)
+        // 必须在改 `selectedWidget` 之前把英雄层状态写进去：否则新详情页会先以
+        // `mediaHero == nil`、opacity 1 渲染一帧，直接闪现在终点，随后再跳回源矩形。
+        if let morph, let source = morph.sourceGeometry, !shouldReduceMotion {
+            beginMediaHero(source: source, toDetail: morph.toDetail,
+                           sourcePanelWidth: morph.sourcePanelWidth)
+        }
         selectedWidget = widget
     }
 
@@ -547,7 +584,9 @@ struct ExpandedPanelView: View {
 
     /// 从共享几何起跳。物理页面会先隐藏，英雄层在源矩形上接管；
     /// 详情页仍在后台完成布局，所以目标矩形一到就能继续。
-    private func beginMediaHero(source: MediaCardGeometry, toDetail: Bool) {
+    private func beginMediaHero(source: MediaCardGeometry,
+                                toDetail: Bool,
+                                sourcePanelWidth: CGFloat?) {
         guard !shouldReduceMotion, source.card.width > 1, source.card.height > 1 else {
             cancelMediaHero()
             return
@@ -558,19 +597,31 @@ struct ExpandedPanelView: View {
         // 反向（详情→概览）的目标卡片在换页前就已经量好，而且布局没变；
         // 直接拿旧几何起跳，不必等窗口扩宽后的新一轮测量。
         let knownTarget = toDetail ? nil : cardMorph.mediaGeometry(forDetail: false)
-        mediaHero = MediaHeroTransition(source: source, target: knownTarget ?? source, toDetail: toDetail)
-        mediaHeroProgress = 0
+        mediaHero = MediaHeroTransition(source: source,
+                                        sourcePanelWidth: sourcePanelWidth ?? panelWidth,
+                                        target: knownTarget ?? source,
+                                        targetReady: knownTarget != nil,
+                                        toDetail: toDetail)
         mediaHeroOverlayOpacity = 1
         mediaHeroPageOpacity = 0
 
         if knownTarget != nil {
-            startMediaHeroIfReady()
+            scheduleMediaHeroStart()
         } else {
             // 目标端测量通常在同一轮布局里到达；给它一个短窗口，免得测量失败时页面一直透明。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { [self] in
                 guard token == mediaHeroToken, !mediaHeroStarted else { return }
                 cancelMediaHero()
             }
+        }
+    }
+
+    /// 从 preference 回调里改状态会撞上 SwiftUI 的“view update 中修改状态”，
+    /// 而且同一轮插入的英雄层不会被渲染在 progress 0；必须隔一个 runloop 再起跳，
+    /// 否则封面/卡片会直接出现在终点，看起来就是“闪现”。
+    private func scheduleMediaHeroStart() {
+        DispatchQueue.main.async { [self] in
+            startMediaHeroIfReady()
         }
     }
 
@@ -581,18 +632,19 @@ struct ExpandedPanelView: View {
               target.card.width > 1, target.card.height > 1 else { return }
 
         hero.target = target
+        hero.targetReady = true
         mediaHero = hero
         mediaHeroStarted = true
-        mediaHeroProgress = 0
 
-        let token = mediaHeroToken
-        withAnimation(IslandMotion.panelSwitch.animation) {
-            mediaHeroProgress = 1
-        }
+        // 进度由 `MediaCardHeroView` 的 TimelineView 从 0 开始逐帧计算；
+        // 父视图只负责在弹簧结束后让真实页面交叉淡入。
+        scheduleMediaHeroFinish(token: mediaHeroToken)
+    }
 
+    private func scheduleMediaHeroFinish(token: Int) {
         // 弹簧在 response 时刻已经基本到位；页面可以在这里开始交叉淡入，
         // 不必等到完整 settleDuration，否则卡片会先停在终点等半秒。
-        let settle = IslandMotion.panelSwitch.response
+        let settle = IslandMotion.mediaHeroDuration
         DispatchQueue.main.asyncAfter(deadline: .now() + settle) { [self] in
             guard token == mediaHeroToken, mediaHeroStarted else { return }
             finishMediaHero(token: token)
@@ -610,7 +662,7 @@ struct ExpandedPanelView: View {
             guard token == mediaHeroToken else { return }
             mediaHero = nil
             mediaHeroStarted = false
-            mediaHeroProgress = 0
+            cardMorph.morph = nil
             mediaHeroOverlayOpacity = 1
             mediaHeroPageOpacity = 1
         }
@@ -620,7 +672,6 @@ struct ExpandedPanelView: View {
         mediaHeroToken += 1
         mediaHeroStarted = false
         mediaHero = nil
-        mediaHeroProgress = 0
         mediaHeroOverlayOpacity = 1
         mediaHeroPageOpacity = 1
     }
@@ -1015,6 +1066,9 @@ final class PanelCardMorphStore: ObservableObject {
     struct Morph: Equatable {
         let source: CGRect
         let sourceGeometry: MediaCardGeometry?
+        /// 源端几何测量时所在的内容宽度。换页后内容会按新宽度居中，
+        /// 需要用它把源矩形补到新的内容坐标系。
+        let sourcePanelWidth: CGFloat?
         let toDetail: Bool
     }
 
@@ -1025,23 +1079,28 @@ final class PanelCardMorphStore: ObservableObject {
     @Published var morph: Morph?
 
     /// 换页前调用。`toDetail` 为 nil 表示这次不是媒体卡片的进出（例如切到日历）。
-    func beginTransition(toDetail: Bool?) {
+    @discardableResult
+    func beginTransition(toDetail: Bool?, sourcePanelWidth: CGFloat? = nil) -> Morph? {
         switch toDetail {
         case .some(true):
             let geometry = mediaGeometry(forDetail: false)
             morph = frames[false].map {
-                Morph(source: $0, sourceGeometry: geometry, toDetail: true)
+                Morph(source: $0, sourceGeometry: geometry,
+                      sourcePanelWidth: sourcePanelWidth, toDetail: true)
             }
         case .some(false):
             let geometry = mediaGeometry(forDetail: true)
             morph = frames[true].map {
-                Morph(source: $0, sourceGeometry: geometry, toDetail: false)
+                Morph(source: $0, sourceGeometry: geometry,
+                      sourcePanelWidth: sourcePanelWidth, toDetail: false)
             }
         case .none:
             morph = nil
         }
         // 弹簧收敛后清掉，避免之后的布局变化把卡片重新拉回源矩形。
+        let result = morph
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.morph = nil }
+        return result
     }
 
     /// 该端卡片这次是否要做入场形变。

@@ -69,7 +69,8 @@ struct ExpandedPanelView: View {
     @State private var mediaHero: MediaHeroTransition?
     @State private var mediaHeroOverlayOpacity: Double = 1
     @State private var mediaHeroPageOpacity: Double = 1
-    @State private var overviewLandingOffset: CGFloat = 0
+    @State private var mediaHeroRealCardVisible = false
+    @State private var mediaHeroStartedAt: Date?
     @State private var mediaHeroLandingOffset: CGFloat = 0
     @State private var mediaHeroStarted = false
     @State private var mediaHeroIsFinishing = false
@@ -120,13 +121,15 @@ struct ExpandedPanelView: View {
     @ViewBuilder
     private var mediaHeroOverlay: some View {
         if let mediaHero {
-            MediaCardHeroView(mediaManager: mediaManager,
-                              transition: mediaHero,
-                              panelWidth: panelWidth,
-                              displayedPanelWidth: panelDisplayWidth,
-                              fill: moduleFill,
-                              progress: heroProgress)
-                .modifier(HorizontalShift(shift: mediaHeroLandingOffset))
+            TimedMediaHero(mediaManager: mediaManager,
+                           transition: mediaHero,
+                           panelWidth: panelWidth,
+                           displayedPanelWidth: mediaHero.toDetail
+                               ? panelDisplayWidth
+                               : (mediaHero.targetPanelWidth ?? panelWidth),
+                           fill: moduleFill,
+                           start: mediaHeroStartedAt,
+                           landingDistance: overviewLandingDistance)
                 .opacity(mediaHeroOverlayOpacity)
         } else if let morph = cardMorph.morph, let source = morph.sourceGeometry {
             // 英雄层状态晚到时，先用同一份源几何画在第一帧；
@@ -152,7 +155,16 @@ struct ExpandedPanelView: View {
 
     /// 反向换页期间真实概览卡完全让位给英雄卡；英雄层结束的那一拍再显示。
     /// 这样落位过程中不会出现两张卡、双份标题或半透明残影。
-    private var hidesOverviewMediaCard: Bool { mediaHero != nil }
+    private var hidesOverviewMediaCard: Bool {
+        guard let mediaHero else { return false }
+        // 反向终场：英雄卡快落到左侧槽位时，真实媒体卡先回来并压在它下面，
+        // 等英雄层淡出时交叉交接；否则中间会空出一张黑槽（专辑“消失又闪现”）。
+        if !mediaHero.toDetail {
+            return !mediaHeroRealCardVisible
+        }
+        return true
+    }
+
 
     /// 终场交叉淡入时，英雄层和概览页一起向左滑。两者位移量、动画曲线完全相同，
     /// 英雄卡始终严丝合缝地压在真实网格卡上，不会出现两张卡或残影。
@@ -225,9 +237,10 @@ struct ExpandedPanelView: View {
                     // 现在改成显式几何：见 `CardMorphIn`，由它把卡片从源矩形缩放到自身矩形。
                     ZStack(alignment: .top) {
                         if selectedWidget == nil {
-                            overviewPage(width: panelWidth)
-                                .offset(x: overviewLandingOffset)
-                                .opacity(mediaPageOpacity)
+                            TimedOverviewReveal(start: mediaHeroStartedAt) {
+                                overviewPage(width: panelWidth)
+                            }
+                            .opacity(mediaPageOpacity)
                                 .allowsHitTesting(mediaHero == nil)
                         } else if let selectedWidget {
                             detailPage(selectedWidget)
@@ -562,6 +575,11 @@ struct ExpandedPanelView: View {
                     configuration: Binding(get: { dashboardConfiguration }, set: { if layoutEditor.isEditing { layoutEditor.draft = $0 } }),
                     selection: $layoutSelection, width: max(1, pageWidth - ExpandedPanelLayout.outerPadding * 2),
                     isEditing: layoutEditor.isEditing, summary: moduleSummary, moduleFill: moduleFill,
+                    moduleOpacity: { id in
+                        // 反向扩张时媒体槽整个让给居中的英雄卡；此时若只藏卡片、
+                        // 留下模块底板，左侧会出现一块空黑框。等英雄卡落位后再整体恢复。
+                        id == .media && hidesOverviewMediaCard ? 0 : 1
+                    },
                     fitsContent: usesDefaultContentFit
                 ) { item, size in moduleView(item.id, size: size) }
                 if showTaskInboxShortcut, let pendingTasks, !layoutEditor.isEditing,
@@ -663,12 +681,7 @@ struct ExpandedPanelView: View {
         mediaHeroIsFinishing = false
         mediaHeroFinishStartedAt = nil
         mediaHeroFinishToken = mediaHeroToken
-        if toDetail {
-            overviewLandingOffset = 0
-        } else {
-            // 先把概览页右移到“真实媒体卡正好压在英雄卡下面”，终场再一起左滑。
-            overviewLandingOffset = overviewLandingDistance
-        }
+        mediaHeroRealCardVisible = false
         mediaHeroLandingOffset = 0
         mediaHeroFinishArmed = false
         onMediaHeroArmed()
@@ -686,7 +699,8 @@ struct ExpandedPanelView: View {
                                         targetPanelWidth: toDetail ? nil : cardMorph.overviewPanelWidth,
                                         toDetail: toDetail)
         mediaHeroOverlayOpacity = 1
-        mediaHeroPageOpacity = 0
+        // 反向时概览页从第一帧就可见，并随面板宽度连续展开；正向仍由英雄层接管。
+        mediaHeroPageOpacity = toDetail ? 0 : 1
 
         if knownTarget != nil {
             scheduleMediaHeroStart()
@@ -721,7 +735,10 @@ struct ExpandedPanelView: View {
         }
         mediaHero = hero
         mediaHeroStarted = true
+        mediaHeroStartedAt = Date()
         onMediaHeroStarted()
+
+        // 视觉进度由 TimelineView 在渲染层逐帧读取时钟计算，不再依赖 state 每帧重算 body。
 
         // 进度由外壳的统一时钟驱动，英雄层只负责按同一进度绘制；
         // 父视图负责在弹簧结束后让真实页面交叉淡入。
@@ -751,6 +768,15 @@ struct ExpandedPanelView: View {
         mediaHeroFinishToken = token
         mediaHeroFinishStartedAt = Date()
         mediaHeroIsFinishing = true
+        if mediaHero?.toDetail == false {
+            mediaHeroPageOpacity = 1
+            // 页面展开 0.42s 后开始，0.30s 完成；英雄卡第 0.72s 才开始落位。
+            // 真实卡在落位后段出现，等英雄层淡出时已经压在下面。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) { [self] in
+                guard mediaHeroToken == token else { return }
+                mediaHeroRealCardVisible = true
+            }
+        }
     }
 
     /// 自己按 120Hz 推进落位，不依赖 SwiftUI 对 derived state 的插值。
@@ -759,20 +785,9 @@ struct ExpandedPanelView: View {
         guard mediaHeroIsFinishing,
               mediaHeroFinishToken == mediaHeroToken,
               let startedAt = mediaHeroFinishStartedAt else { return }
-        let raw = min(max(date.timeIntervalSince(startedAt) / 0.18, 0), 1)
+        let raw = min(max(date.timeIntervalSince(startedAt) / 0.46, 0), 1)
         let eased = raw * raw * (3 - 2 * raw)
-        if mediaHero?.toDetail == false {
-            // 只有反向落位需要一个向左的横向位移；正向终点就是详情页，不能横移。
-            overviewLandingOffset = overviewLandingDistance * (1 - eased)
-            mediaHeroLandingOffset = -overviewLandingDistance * eased
-        } else {
-            overviewLandingOffset = 0
-            mediaHeroLandingOffset = 0
-        }
-        // 英雄卡保持不透明直到落位末端，正好盖住网格里空着的媒体槽；
-        // 最后一小段再交给真实卡，避免出现一帧“空槽”。
-        mediaHeroOverlayOpacity = eased < 0.88 ? 1 : Double(max(0, (1 - eased) / 0.12))
-        mediaHeroPageOpacity = Double(min(1, eased / 0.85))
+        _ = eased
         if raw >= 1 { completeMediaHeroFinish() }
     }
 
@@ -787,7 +802,8 @@ struct ExpandedPanelView: View {
         cardMorph.morph = nil
         mediaHeroOverlayOpacity = 1
         mediaHeroPageOpacity = 1
-        overviewLandingOffset = 0
+        mediaHeroRealCardVisible = false
+        mediaHeroStartedAt = nil
         mediaHeroLandingOffset = 0
     }
 
@@ -802,7 +818,8 @@ struct ExpandedPanelView: View {
         mediaHero = nil
         mediaHeroOverlayOpacity = 1
         mediaHeroPageOpacity = 1
-        overviewLandingOffset = 0
+        mediaHeroRealCardVisible = false
+        mediaHeroStartedAt = nil
         mediaHeroLandingOffset = 0
     }
 
@@ -1268,6 +1285,53 @@ final class PanelCardMorphStore: ObservableObject {
             $0.offsetBy(dx: contentOrigin.x, dy: contentOrigin.y)
         }
         return MediaCardGeometry(card: card, parts: parts)
+    }
+}
+
+/// 概览组件展开：面板扩张完成后，整页从中心按 0.2→1 等比展开。
+/// 用 TimelineView 直接读时钟，避免主线程忙时 body 只渲染首尾两帧。
+private struct TimedOverviewReveal<Content: View>: View {
+    let start: Date?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: start == nil)) { context in
+            let elapsed = start.map { context.date.timeIntervalSince($0) } ?? .greatestFiniteMagnitude
+            let raw = min(max((elapsed - 0.42) / 0.30, 0), 1)
+            let eased = 1 - pow(1 - raw, 3)
+            content
+                .scaleEffect(x: 0.2 + 0.8 * eased, y: 1, anchor: .center)
+                .opacity(raw)
+        }
+    }
+}
+
+/// 英雄卡：0.42s 缩到网格尺寸并停在正中；0.72s 起 0.16s 落进左侧媒体槽。
+private struct TimedMediaHero: View {
+    let mediaManager: MediaManager
+    let transition: MediaHeroTransition
+    let panelWidth: CGFloat
+    let displayedPanelWidth: CGFloat
+    let fill: Color
+    let start: Date?
+    let landingDistance: CGFloat
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: start == nil)) { context in
+            let elapsed = start.map { context.date.timeIntervalSince($0) } ?? 0
+            let raw = min(max(elapsed / IslandMotion.mediaHeroDuration, 0), 1)
+            let eased = 1 - pow(1 - raw, 3)
+            let land = transition.toDetail ? 0 : min(max((elapsed - 0.72) / 0.16, 0), 1)
+            let landEased = land * land * (3 - 2 * land)
+            MediaCardHeroView(mediaManager: mediaManager,
+                              transition: transition,
+                              panelWidth: panelWidth,
+                              displayedPanelWidth: displayedPanelWidth,
+                              fill: fill,
+                              progress: eased)
+                .modifier(HorizontalShift(shift: -landingDistance * landEased))
+                .opacity(1 - landEased)
+        }
     }
 }
 

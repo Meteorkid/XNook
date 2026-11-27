@@ -19,7 +19,7 @@ struct MediaHeroTransition: Equatable {
     let toDetail: Bool
 }
 
-struct MediaCardHeroView: View {
+struct MediaCardHeroView: View, Animatable {
     let mediaManager: MediaManager
     let transition: MediaHeroTransition
     /// 英雄层当前所在的内容宽度。源几何记录的是旧宽度坐标；每次渲染都按
@@ -30,7 +30,12 @@ struct MediaCardHeroView: View {
     let fill: Color
     /// 进度由面板外壳统一驱动。英雄层不再自己计时：顶部、背景、卡片必须读同一个
     /// 数字，否则某一边晚一帧就会重新出现“上面先收完、下面还在飞”。
-    let progress: CGFloat
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
     /// 终场落位进度：反向换页时卡片已经在正中缩到网格大小，最后 0.16s 内
     /// 和概览页交叉淡入一起滑到左侧槽位，避免提前贴左或压住日历。
 

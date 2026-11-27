@@ -178,7 +178,7 @@ private struct InboxShortcutPreviewSurface: View {
         ExpandedPanelView(selectedWidget: .constant(nil),
             cardMorph: PanelCardMorphStore(),
             calendarRecenterTrigger: .constant(0),
-            enabledWidgets: [.notes], panelWidth: model.width, mediaManager: fixture.media,
+            enabledWidgets: [.notes], panelWidth: model.width, panelDisplayWidth: model.width, mediaManager: fixture.media,
             calendarManager: fixture.calendar, notesManager: fixture.notes, trayManager: fixture.tray,
             focusSessionManager: fixture.focus, showHistory: true, historyDisplayLimit: 5,
             onCreateLinkedNote: { false }, onLinkTrayFiles: {}, onEndSession: {},

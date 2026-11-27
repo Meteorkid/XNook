@@ -1523,6 +1523,8 @@ struct NotchContentView: View {
             calendarRecenterTrigger: $calendarRecenterTrigger,
             enabledWidgets: enabledWidgets,
             panelWidth: effectivePanelWidth,
+            panelDisplayWidth: cardMorph.morph != nil && mediaPanelArmed
+                ? displayedShapeWidth : effectivePanelWidth,
             mediaManager: mediaManager,
             calendarManager: calendarManager,
             notesManager: notesManager,

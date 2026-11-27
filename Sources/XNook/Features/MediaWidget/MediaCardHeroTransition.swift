@@ -13,6 +13,9 @@ struct MediaHeroTransition: Equatable {
     var target: MediaCardGeometry
     /// 目标端测量到齐后才开始计时，避免英雄层先按源几何启动、目标迟到造成二次跳变。
     var targetReady: Bool
+    /// 目标几何测量时所在的内容宽度。换页动画中面板宽度在变，
+    /// 用它把目标矩形固定到屏幕上的终点位置。
+    var targetPanelWidth: CGFloat? = nil
     let toDetail: Bool
 }
 
@@ -22,10 +25,14 @@ struct MediaCardHeroView: View {
     /// 英雄层当前所在的内容宽度。源几何记录的是旧宽度坐标；每次渲染都按
     /// 当前宽度换算，而不是等目标测量完成后再改一次几何，否则首帧会先落在终点。
     let panelWidth: CGFloat
+    /// 当前实际显示的面板宽度（会随转场从 816 收到 460）。
+    let displayedPanelWidth: CGFloat
     let fill: Color
     /// 进度由面板外壳统一驱动。英雄层不再自己计时：顶部、背景、卡片必须读同一个
     /// 数字，否则某一边晚一帧就会重新出现“上面先收完、下面还在飞”。
     let progress: CGFloat
+    /// 终场落位进度：反向换页时卡片已经在正中缩到网格大小，最后 0.16s 内
+    /// 和概览页交叉淡入一起滑到左侧槽位，避免提前贴左或压住日历。
 
     var body: some View {
         heroBody(t: progress)
@@ -36,17 +43,50 @@ struct MediaCardHeroView: View {
     private func heroBody(t rawT: CGFloat) -> some View {
         let t = min(max(rawT, 0), 1)
         let sourceWidth = transition.sourcePanelWidth ?? panelWidth
-        let dx = abs(sourceWidth - panelWidth) > 0.5 ? (panelWidth - sourceWidth) / 2 : 0
+        let sourceDx = abs(displayedPanelWidth - sourceWidth) > 0.5
+            ? (displayedPanelWidth - sourceWidth) / 2 : 0
+        // 目标页是在当前显示宽度下量出来的矩形，也必须按同一宽度差补回，
+        // 否则它会被当成“已经收窄的位置”，到终点比真实页面偏右半个差值。
+        let targetWidth = transition.targetPanelWidth ?? panelWidth
+        let targetDx = abs(displayedPanelWidth - targetWidth) > 0.5
+            ? (displayedPanelWidth - targetWidth) / 2 : 0
         // 目标测量完成前，面板窗口还停在概览高度，根内容会在窗口里垂直居中，
         // 使英雄层整体上移约一个 header 的高度。先用同样量的临时下移抵消；
         // 目标就绪时窗口已经长到详情高度，这段补偿同时撤掉，画面不会上下跳。
         let pendingY: CGFloat = transition.targetReady ? 0 : 47
-        let source = transition.source.offsetBy(dx: dx, dy: pendingY)
-        let target = transition.targetReady ? transition.target : source
-        let card = interpolate(source.card, target.card, t: t) ?? source.card
-        let artwork = interpolate(source.part(.artwork), target.part(.artwork), t: t)
-        let info = interpolate(source.part(.info), target.part(.info), t: t)
-        let controls = interpolate(source.part(.controls), target.part(.controls), t: t)
+        let source = transition.source.offsetBy(dx: sourceDx, dy: pendingY)
+        let target = transition.targetReady
+            ? transition.target.offsetBy(dx: targetDx)
+            : source
+        let landT: CGFloat = transition.toDetail ? t : 0
+        let card: CGRect
+        let artwork: CGRect?
+        let info: CGRect?
+        let controls: CGRect?
+        let adjustedTargetParts: [MediaCardPart: CGRect]
+        if transition.toDetail {
+            card = interpolate(source.card, target.card, t: t) ?? source.card
+            artwork = interpolate(source.part(.artwork), target.part(.artwork), t: t)
+            info = interpolate(source.part(.info), target.part(.info), t: t)
+            controls = interpolate(source.part(.controls), target.part(.controls), t: t)
+            adjustedTargetParts = target.parts
+        } else {
+            // 面板放大过程中卡片始终居中，只把宽高按同一进度缩到网格卡尺寸；
+            // 真正落到左槽留到终场交叉淡入，避免宽画布里出现“左侧一张卡、右边全黑”。
+            let sizeT = t
+            let width = source.card.width + (target.card.width - source.card.width) * sizeT
+            let height = source.card.height + (target.card.height - source.card.height) * sizeT
+            let centeredX = displayedPanelWidth / 2 - width / 2
+            let x = centeredX + (target.card.minX - centeredX) * landT
+            let y = source.card.minY + (target.card.minY - source.card.minY) * sizeT
+            card = CGRect(x: x, y: y, width: width, height: height)
+            adjustedTargetParts = target.parts.mapValues {
+                Self.fit($0, from: target.card, into: card)
+            }
+            artwork = interpolate(source.part(.artwork), adjustedTargetParts[.artwork], t: max(sizeT, landT))
+            info = interpolate(source.part(.info), adjustedTargetParts[.info], t: max(sizeT, landT))
+            controls = interpolate(source.part(.controls), adjustedTargetParts[.controls], t: max(sizeT, landT))
+        }
         let header: CGRect? = {
             guard let rect = source.part(.header) else { return nil }
             guard target.part(.header) == nil else { return nil }
@@ -142,6 +182,17 @@ struct MediaCardHeroView: View {
         Image(systemName: icon)
             .font(.system(size: size, weight: .semibold))
             .frame(width: 37, height: 37)
+    }
+
+    /// 把目标端内部元素从目标卡片坐标系等比映射到当前（可能还在居中/变大的）卡片框里。
+    private static func fit(_ rect: CGRect, from card: CGRect, into target: CGRect) -> CGRect {
+        guard card.width > 0, card.height > 0 else { return rect }
+        let sx = target.width / card.width
+        let sy = target.height / card.height
+        return CGRect(x: target.minX + (rect.minX - card.minX) * sx,
+                      y: target.minY + (rect.minY - card.minY) * sy,
+                      width: rect.width * sx,
+                      height: rect.height * sy)
     }
 
     private func interpolate(_ start: CGRect?, _ end: CGRect?, t: CGFloat) -> CGRect? {

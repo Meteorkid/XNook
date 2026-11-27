@@ -379,7 +379,7 @@ private struct DefaultContentFitSurface: View {
             cardMorph: PanelCardMorphStore(),
             calendarRecenterTrigger: $model.recenter,
             enabledWidgets: store.configuration.visibleItems.compactMap { NotchContentView.WidgetType(rawValue: $0.id.rawValue) },
-            panelWidth: model.width, mediaManager: fixture.media, calendarManager: model.calendarOverride ?? fixture.calendar,
+            panelWidth: model.width, panelDisplayWidth: model.width, mediaManager: fixture.media, calendarManager: model.calendarOverride ?? fixture.calendar,
             notesManager: fixture.notes, trayManager: fixture.tray, focusSessionManager: fixture.focus,
             showHistory: true, historyDisplayLimit: 5, onCreateLinkedNote: { false }, onLinkTrayFiles: {},
             onEndSession: {}, onOpenNote: { _ in false }, onOpenFile: { _ in false }, onStartFocus: { _ in },

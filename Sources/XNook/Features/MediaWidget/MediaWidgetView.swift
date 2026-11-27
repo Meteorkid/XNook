@@ -6,6 +6,9 @@ struct MediaWidgetView: View {
     var isDetail = false
     var onShowAll: (() -> Void)?
     var availableHeight: CGFloat? = nil
+    /// 转场交接时先把 ambient 压到 0，再淡入；否则英雄层单色底板和真实模块的
+    /// 取色底板会在硬切那一拍整块变亮。
+    var ambientOpacity: Double = 1
     @State private var showsLyricsDetails = false
     @State private var seekInteraction = MediaSeekInteraction()
     @Environment(\.mediaSeekInteractionEnabled) private var seekInteractionEnabled
@@ -54,6 +57,7 @@ struct MediaWidgetView: View {
                     .frame(width: geometry.size.width + padding * 2, height: geometry.size.height + padding * 2)
                     .clipShape(RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet))
                     .offset(x: -padding, y: -padding)
+                    .opacity(ambientOpacity)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

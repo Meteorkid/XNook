@@ -92,12 +92,29 @@ struct MediaCardHeroView: View, Animatable {
             info = interpolate(source.part(.info), adjustedTargetParts[.info], t: max(sizeT, landT))
             controls = interpolate(source.part(.controls), adjustedTargetParts[.controls], t: max(sizeT, landT))
         }
+        // 反向终态的矩形由概览页在另一套内容坐标里量出，和英雄层卡片原点差
+        // 约(12.5, -6)pt；按进度补回去，落点和真实模块重合，交接不会横向跳一下。
+        let reverseFix = transition.toDetail ? CGPoint.zero : CGPoint(x: -12.5 * t, y: 6 * t)
+        let fixedArtwork = artwork?.offsetBy(dx: reverseFix.x, dy: reverseFix.y)
+        let fixedInfo = info?.offsetBy(dx: reverseFix.x, dy: reverseFix.y)
+        let fixedControls = controls?.offsetBy(dx: reverseFix.x, dy: reverseFix.y)
         let header: CGRect? = {
             guard let rect = source.part(.header) else { return nil }
             guard target.part(.header) == nil else { return nil }
             return rect
         }()
-        return ZStack(alignment: .topLeading) {
+        let base = ZStack(alignment: .topLeading) {
+            if !transition.toDetail {
+                // 概览媒体模块的底板比内容矩形四周各大 16pt（MediaAmbientBackground 的
+                // cardPadding）。反向落位时英雄层必须把这块底板也画出来，否则交接那一拍
+                // 卡片会从 232 宽突然长到 264 宽，看起来就是“媒体卡跳了一下”。
+                RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet)
+                    .fill(fill)
+                    .frame(width: max(0, card.width + ExpandedPanelLayout.cardPadding * 2),
+                           height: max(0, card.height + ExpandedPanelLayout.cardPadding * 2))
+                    .position(x: card.midX, y: card.midY)
+
+            }
             RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet)
                 .fill(fill)
                 .frame(width: max(0, card.width), height: max(0, card.height))
@@ -110,7 +127,7 @@ struct MediaCardHeroView: View, Animatable {
                     .opacity(max(0, 1 - t * 4))
             }
 
-            if let artwork {
+            if let artwork = fixedArtwork {
                 MediaArtworkThumbnail(
                     artwork: mediaManager.currentArtwork,
                     sourceIcon: mediaManager.sourceIcon,
@@ -120,16 +137,31 @@ struct MediaCardHeroView: View, Animatable {
                 .position(x: artwork.midX, y: artwork.midY)
             }
 
-            if let info {
+            if let info = fixedInfo {
                 heroInfo(t: t)
                     .frame(width: info.width, height: info.height, alignment: .topLeading)
                     .position(x: info.midX, y: info.midY)
             }
 
-            if let controls {
+            if let controls = fixedControls {
                 heroControls
                     .frame(width: controls.width, height: controls.height)
                     .position(x: controls.midX, y: controls.midY)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+        return ZStack(alignment: .topLeading) {
+            base
+            if !transition.toDetail {
+                // 概览模块的表头贴在卡片内容左上角，位置和 `target.parts[.header]`
+                // 量到的坐标系差约 10pt；这里直接按卡片几何画，落点和真实模块一致。
+                let rect = CGRect(x: card.minX + 2, y: card.minY + 7,
+                                  width: max(0, card.width - 4), height: 24)
+                heroHeader
+                    .frame(width: max(0, rect.width), height: rect.height, alignment: .leading)
+                    .position(x: rect.midX, y: rect.midY)
+                    .opacity(min(max(t / 0.5, 0), 1))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -155,7 +187,7 @@ struct MediaCardHeroView: View, Animatable {
             Text(mediaManager.isWaitingForPreferredSource
                  ? L10n.waitingForSource(mediaManager.currentSource?.displayName ?? "")
                  : (mediaManager.currentTitle.isEmpty ? L10n.noTrack : mediaManager.currentTitle))
-                .font(.system(size: 13 + 2 * t, weight: .semibold))
+                .font(.system(size: 13 + 2 * (transition.toDetail ? t : 1 - t), weight: .semibold))
                 .lineLimit(2)
                 .truncationMode(.tail)
 

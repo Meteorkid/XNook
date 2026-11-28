@@ -10,7 +10,7 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
   const select = (key: keyof Settings, label: string, english: string, options: [string,string,string][]) => row(label, english, `<select data-pref="${key}"${disabled}>${options.map(([value,zh,en]) => `<option value="${value}" ${settings[key] === value ? 'selected' : ''}>${t(zh,en)}</option>`).join('')}</select>`);
   const section = (label: string, english: string, content: string) => `<details class="preference-section" open><summary>${t(label,english)}</summary><div class="settings-group">${content}</div></details>`;
   const button = (action: string, zh: string, en: string, attrs = '') => `<button class="subtle" data-action="${action}" ${attrs}>${t(zh,en)}</button>`;
-  return `<div class="section-heading"><div><span class="eyebrow">MAKE IT YOURS</span><h1>${t('让岛适应你的习惯')}</h1></div></div>`
+  return `<div class="widget-header"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3z"/><circle cx="12" cy="12" r="3"/></svg><b>${t('设置')}</b><span class="grow"></span></div>`
     + section('外观与语言','Appearance and language', select('appearance','外观','Appearance',[['dark','深色','Dark'],['light','浅色','Light'],['system','跟随系统','System']])
       + select('language','语言','Language',[['auto','跟随系统','System'],['zh','中文','中文'],['en','English','English']])
       + check('reduceMotion','减少动态效果','Reduce motion') + select('jellyIntensity','果冻强度','Jelly intensity',[['off','关闭','Off'],['low','低','Low'],['medium','中','Medium'],['high','高','High']])

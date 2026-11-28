@@ -1,4 +1,5 @@
 import './styles.css';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus } from './bridge';
 import { addFiles, deleteNote, emptyStore, endSession, historyPage, linkFiles, linkNote, newNote, noteTitle, openLinkedNote, refreshLinkedNote, resumeSession, searchNotes, startSession, undoDeleteNote, type Note, type FlowSession, type Settings, type CalendarSource } from './domain';
 import { StoreController } from './storage';
@@ -37,6 +38,14 @@ const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c =
 const formatTime = (seconds: number | null): string => seconds === null ? '—:—' : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const dayKey = (date: Date): string => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const dateTime = (iso: string): string => new Date(iso).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const formatAgendaDate = (key: string): string => {
+  const date = new Date(`${key}T12:00:00`);
+  return date.toLocaleDateString(locale(), { month: 'long', day: 'numeric' });
+};
+const formatAgendaWeekday = (key: string): string => {
+  const date = new Date(`${key}T12:00:00`);
+  return date.toLocaleDateString(locale(), { weekday: 'long' });
+};
 const root = document.querySelector<HTMLDivElement>('#app')!;
 let exitControls: { element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement; disabled: boolean }[] = [];
 const exitGate = new ExitGate(busy => {
@@ -133,9 +142,9 @@ function applyVisualPreferences(): void {
   root.dataset.ticker = String(tickerVisible());
   const dimensions = windowSize(settings, expanded, tickerVisible());
   root.dataset.squashed=String(!expanded && dimensions.height<28);
-  root.style.setProperty('--island-width', `${dimensions.width - 12}px`);
-  root.style.setProperty('--island-height', `${dimensions.height - 4}px`);
-  root.style.setProperty('--panel-width', `${settings.panelWidth - 12}px`); root.style.setProperty('--panel-height', `${Math.min(settings.panelHeight,expandedHeight) - 9}px`);
+  root.style.setProperty('--island-width', `${dimensions.width}px`);
+  root.style.setProperty('--island-height', `${dimensions.height}px`);
+  root.style.setProperty('--panel-width', `${settings.panelWidth}px`); root.style.setProperty('--panel-height', `${Math.min(settings.panelHeight,expandedHeight)}px`);
   root.dataset.playing = String(media.available && media.playing);
   root.style.setProperty('--jelly-scale', String(jellyScale(settings.jellyIntensity)));
   if (reduceMotion() || expanded) { root.classList.remove('jelly'); root.style.setProperty('--magnetic-x','0px'); }
@@ -189,21 +198,24 @@ function render(): void {
   root.className = expanded ? 'expanded' : 'collapsed';
   root.innerHTML = html`<section class="island" aria-label="XNook 工具面板">
     <div class="pill" ${expanded ? 'hidden' : ''}>
-      ${media.available && media.artwork ? html`<button class="pill-art" data-action="media-open" data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="打开播放器"><img src="${escape(media.artwork)}" alt="专辑封面"></button>` : ''}
-      <button class="pill-open" data-action="expand" aria-label="展开 XNook"><span class="brand-mark">${icon('overview')}</span><span class="pill-copy"><b>XNook</b><span id="pill-detail">${escape(store().activeSession?.title || (media.available ? media.title : t('留一点空间给自己')))}</span></span><span class="activity-dots"><i></i><i></i><i></i></span></button>
-      ${(reduceMotion() ? '' : media.playing ? gifData : gifStill) ? html`<img class="pill-gif" src="${escape(media.playing ? gifData : gifStill)}" alt="自定义 GIF">` : ''}
-      ${button('switch', '', 'link', 'icon-button pill-switch', html`aria-label="切换到 XIsland" title="${escape(peer.detail)}" ${switching ? 'disabled' : ''}`)}
+      <button class="pill-open" data-action="expand" aria-label="展开 Nook">
+        ${media.available && media.artwork ? html`<img class="pill-art" src="${escape(media.artwork)}" alt="${escape(media.title || '专辑封面')}">` : html`<span class="pill-art is-placeholder" aria-hidden="true">${icon('media')}</span>`}
+        <span class="pill-spacer"></span>
+        ${store().activeSession ? html`<i class="pill-dot" aria-hidden="true"></i>` : ''}
+        ${(reduceMotion() ? '' : media.playing ? gifData : gifStill) ? html`<img class="pill-gif" src="${escape(media.playing ? gifData : gifStill)}" alt="自定义 GIF">` : html`<span class="pill-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>`}
+      </button>
     </div>
     <div class="pill-ticker" ${!expanded && tickerVisible() ? '' : 'hidden'}><span id="pill-ticker-text">${escape(activeTicker())}</span></div>
     <div class="panel" ${expanded ? '' : 'hidden'}>
-      <header><div class="brand"><span class="brand-mark">${icon('overview')}</span><b>XNook</b><span class="platform-label">WINDOWS</span></div><span class="header-spacer" id="drag-handle" title="拖动窗口"></span>
-      ${button('switch', switching ? t('切换中…') : 'XIsland', 'link', 'peer-button', `title="${escape(peer.detail)}" ${switching ? 'disabled' : ''}`)}
+      <header><div class="brand"><span class="brand-mark">${icon('overview')}</span><b>Nook</b></div>
+      <nav aria-label="工具导航"><select id="compact-nav" aria-label="${t('选择工具','Choose tool')}">${[...new Set([...visibleWidgets(),view])].map(item=>html`<option value="${item}" ${view===item?'selected':''}>${t(labels[item])}</option>`).join('')}</select>${[...new Set([...visibleWidgets(), ...(view !== 'settings' ? [view] : [])])].map(v => button(`view:${v}`, t(labels[v]), v, view === v ? 'nav-button active' : 'nav-button', `aria-current="${view === v ? 'page' : 'false'}"`)).join('')}</nav>
+      <span class="header-spacer" id="drag-handle" title="拖动窗口"></span>
+      ${button('switch', '', 'link', 'icon-button peer-button', html`aria-label="切换到 XIsland" title="${escape(peer.detail)}" ${switching ? 'disabled' : ''}`)}
       ${button('view:settings', '', 'settings', 'icon-button', html`aria-label="打开设置"`)}${button('collapse', '', 'close', 'icon-button', html`aria-label="收起面板"`)}</header>
       ${!native ? html`<div class="preview-banner">浏览器开发预览 · 数据仅保存在此浏览器 · 系统功能需 Windows 客户端</div>` : ''}
       ${storage.blocked ? html`<div class="storage-block" role="alert">${escape(storage.state.message)}<p>原件受到保护，当前不可编辑。</p>${button('store-reload',t('重新读取'))}${button('store-recover',t('备份并恢复为空数据'))}</div>` : ''}
-      <nav aria-label="工具导航"><select id="compact-nav" aria-label="${t('选择工具','Choose tool')}">${[...new Set([...visibleWidgets(),view])].map(item=>html`<option value="${item}" ${view===item?'selected':''}>${t(labels[item])}</option>`).join('')}</select>${[...new Set([...visibleWidgets(), ...(view !== 'settings' ? [view] : [])])].map(v => button(`view:${v}`, t(labels[v]), v, view === v ? 'nav-button active' : 'nav-button', `aria-current="${view === v ? 'page' : 'false'}"`)).join('')}</nav>
       <main id="content" tabindex="-1"><div id="content-inner">${renderView()}</div></main>
-      <footer><span class="save-dot" aria-hidden="true"></span><span id="save-status" role="status"></span>${button('retry-save', t('重试保存'), '', 'text-button', 'id="retry-save" hidden')}<span class="footer-spacer"></span><span>横向轻扫 · 切换工作岛</span></footer>
+      <span id="save-status" role="status" hidden></span>${button('retry-save', t('重试保存'), '', 'text-button', 'id="retry-save" hidden')}
     </div><div id="toast" class="toast" role="status" hidden></div></section>`;
   updateSaveStatus(); updateSharedControls();
   contentObserver.disconnect(); const inner = document.querySelector('#content-inner'); if (inner) contentObserver.observe(inner); schedulePanelSize();
@@ -224,8 +236,7 @@ function renderOverview(): string {
   const selected = new Date(`${selectedDay}T12:00:00`), agenda = overviewEvents(events, selected);
   const recentNotes = searchNotes(store().notes, '').slice(0,4);
   const dates = Array.from({length:7},(_,i) => { const date = new Date(selected); date.setDate(date.getDate()+i-3); return date; });
-  return html`<div class="section-heading"><div><span class="eyebrow">YOUR LITTLE CORNER</span><h1>把此刻，放在眼前。</h1></div><span class="today">${new Date().toLocaleDateString(locale(), { month:'long',day:'numeric',weekday:'short' })}</span></div>
-    <section class="overview-flow" aria-label="NookFlow"><div class="overview-heading"><span class="eyebrow">NOOKFLOW</span>${button('view:flow',t('任务详情','Task details'),'arrow','text-button')}</div>${store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm(true)}</section>
+  return html`<section class="overview-flow" aria-label="NookFlow">${store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm(true)}</section>
     <div class="overview-grid">
     ${store().settings.enabledWidgets.includes('media') ? html`<section class="overview-card overview-tool"><div class="overview-heading"><span class="card-label">正在播放</span>${button('view:media',t('查看全部','View all'),'arrow','text-button')}</div><strong id="overview-track">${escape(media.available ? media.title : t('等待音乐响起'))}</strong><small id="overview-artist">${escape(media.available ? media.artist : t('连接 Windows 系统媒体会话'))}</small><div id="overview-media-controls">${renderOverviewMediaControls()}</div></section>` : ''}
     ${store().settings.enabledWidgets.includes('calendar') ? html`<section class="overview-card overview-tool overview-calendar"><div class="overview-heading"><span class="card-label">${t('所选日日程','Selected day')}</span>${button('view:calendar',t('查看全部','View all'),'arrow','text-button')}</div><div class="overview-dates" aria-label="${t('选择日程日期','Choose agenda date')}">${dates.map(date=>button(`overview-day:${dayKey(date)}`,String(date.getDate()),'',`day ${dayKey(date)===selectedDay ? 'selected' : ''}`,`aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}"`)).join('')}</div><small>${selected.toLocaleDateString(locale(),{month:'long',day:'numeric',weekday:'short'})}</small><div class="overview-agenda">${agenda.length ? agenda.map(event=>renderEvent(event,true)).join('') : html`<p class="hint">${t(dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? '今天的日程已结束' : '这一天还没有日程',dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? 'Today’s events have ended' : 'No events on this day')}</p>`}</div>${selectedDay!==dayKey(new Date()) ? button('calendar-today',t('回到今天'),'','text-button') : ''}</section>` : ''}
@@ -243,7 +254,7 @@ function renderEvent(event: CalendarEvent, compact = false): string {
   return html`<article class="event ${compact ? 'compact-event' : ''}" data-event-status="${status}" style="--source-color:${calendarSourceColor(event.sourceId)}"><span class="event-time">${event.allDay ? t('全天') : new Date(event.start).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit'})}</span><div><strong>${escape(event.title)}</strong>${statusLabel ? html`<span class="event-status">${statusLabel}</span>` : ''}${source ? html`<small class="event-source">${escape(source.name)}</small>` : ''}${!compact && event.location ? html`<small>${escape(event.location)}</small>` : ''}${!compact ? html`<small>${t('至 ','Until ')}${event.allDay ? new Date(+new Date(event.end)-1).toLocaleDateString(locale()) : dateTime(event.end)}</small>${event.description ? html`<p class="event-description">${escape(event.description)}</p>` : ''}` : ''}${button('event-flow',t('开始专注'),'flow','text-button',`data-id="${escape(event.id)}"${editDisabled()}`)}</div></article>`;
 }
 function renderMedia(): string {
-  return html`<div class="media-source-picker"><label for="media-source-select">播放器</label><select id="media-source-select" aria-label="播放器"${editDisabled()}>${renderSourceOptions()}</select><p id="media-source-status">${escape(sourceStatus())}</p></div><div id="media-content">${renderMediaContent()}</div>`;
+  return html`<div class="widget-header">${icon('media')}<b>${t('音乐')}</b><span class="grow"></span><label class="source-label" for="media-source-select">${t('播放器')}</label><select id="media-source-select" class="source-select" aria-label="播放器"${editDisabled()}>${renderSourceOptions()}</select></div><p id="media-source-status" class="hint media-source-status">${escape(sourceStatus())}</p><div id="media-content">${renderMediaContent()}</div>`;
 }
 function renderSourceOptions(): string {
   const preferred = mediaSelection.preferredSourceId;
@@ -266,11 +277,11 @@ function renderMediaContent(): string {
     fixed ? button('media-auto', t('回到自动选择'), '', 'subtle', editDisabled()) : '');
   }
   const artwork = media.artwork && /^(data:image\/(png|jpeg|webp|gif);base64,)/.test(media.artwork) ? html`<img src="${escape(media.artwork)}" alt="专辑封面">` : icon('media');
-  return html`<div class="media-hero"><button class="album-art" data-action="media-open" data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="打开播放器" ${media.sessionToken ? '' : 'disabled'}>${artwork}</button><div class="grow"><span class="eyebrow">NOW PLAYING</span><h1>${escape(media.title || t('未知曲目'))}</h1><p>${escape(media.artist || t('未知艺术家'))}</p><small>${escape(media.album || media.sourceId)}</small></div></div>
+  return html`<div class="media-detail"><button class="album-art" data-action="media-open" data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="打开播放器" ${media.sessionToken ? '' : 'disabled'}>${artwork}</button><div class="track-info"><strong class="track-title">${escape(media.title || t('未知曲目'))}</strong><span class="track-album">${escape(media.album || '')}</span><span class="track-artist">${escape(media.artist || t('未知艺术家'))}</span></div></div>
     <div class="progress"><input id="media-seek" data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="播放进度" type="range" min="0" max="${media.duration || 1}" value="${mediaPosition(media) || 0}" step="0.1" ${media.sessionToken && media.canSeek && media.duration && media.position !== null ? '' : 'disabled'}><div><span id="media-position"></span><span>${formatTime(media.duration)}</span></div></div>
-    <div class="transport">${button('media:previous', '', 'previous', 'icon-button', html`data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="上一首" ${media.sessionToken && media.canPrevious ? '' : 'disabled'}`)}${button('media:toggle', '', media.playing ? 'pause' : 'play', 'play-button', `data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="${media.playing ? t('暂停') : t('播放')}" ${media.sessionToken && media.canPlayPause ? '' : 'disabled'}`)}${button('media:next', '', 'next', 'icon-button', html`data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="下一首" ${media.sessionToken && media.canNext ? '' : 'disabled'}`)}</div>
     ${media.error ? html`<p class="hint">${escape(media.error)}</p>` : ''}
-    <div class="lyrics" id="lyrics" aria-label="歌词">${renderLyrics()}</div>`;
+    <div class="lyrics" id="lyrics" aria-label="歌词">${renderLyrics()}</div>
+    <div class="transport">${button('media:previous', '', 'previous', 'icon-button', html`data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="上一首" ${media.sessionToken && media.canPrevious ? '' : 'disabled'}`)}${button('media:toggle', '', media.playing ? 'pause' : 'play', 'play-button', `data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="${media.playing ? t('暂停') : t('播放')}" ${media.sessionToken && media.canPlayPause ? '' : 'disabled'}`)}${button('media:next', '', 'next', 'icon-button', html`data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}" aria-label="下一首" ${media.sessionToken && media.canNext ? '' : 'disabled'}`)}</div>`;
 }
 function renderLyrics(): string {
   if (!store().settings.lyricsEnabled) return html`<p class="muted">歌词已关闭，可在设置中开启。</p>`;
@@ -281,15 +292,15 @@ function renderLyrics(): string {
 }
 function renderCalendar(): string {
   const days = visibleDates(month), items = eventsForDay(events,new Date(`${selectedDay}T12:00:00`));
-  return html`<div class="section-heading"><div><span class="eyebrow">CALENDAR</span><h1>为今天留出时间</h1></div>${button('calendar-default',t('打开日历'),'','text-button')}${button('calendar-import',t('导入 .ics'),'plus','subtle',editDisabled())}<input id="ics-input" type="file" accept=".ics,text/calendar" hidden></div>
+  return html`<div class="widget-header">${icon('calendar')}<b>${t('日历')}</b><span class="grow"></span>${button('calendar-default',t('打开日历'),'','text-button')}${button('calendar-import',t('导入 .ics'),'plus','subtle',editDisabled())}</div><input id="ics-input" type="file" accept=".ics,text/calendar" hidden>
     <div class="calendar-layout"><div class="month-panel"><div class="month-heading">${button('month:-1','‹','','icon-button',html`aria-label="上个月"`)}<b>${month.toLocaleDateString(locale(),{year:'numeric',month:'long'})}</b>${button('month:1','›','','icon-button',html`aria-label="下个月"`)}</div><div class="calendar-grid">${(language()==='zh' ? ['一','二','三','四','五','六','日'] : ['M','T','W','T','F','S','S']).map(day=>html`<small>${day}</small>`).join('')}${days.map(date=>html`<button data-action="day:${dayKey(date)}" aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}" class="day ${date.getMonth()!==month.getMonth() ? 'outside' : ''} ${dayKey(date)===selectedDay ? 'selected' : ''} ${dayKey(date)===dayKey(new Date()) ? 'today-day' : ''}">${date.getDate()}${eventsForDay(events,date).length ? '<i></i>' : ''}</button>`).join('')}</div>${button('calendar-today',t('回到今天'),'','text-button')}</div>
-    <div class="agenda"><span class="eyebrow">${selectedDay}</span>${items.length ? items.map(event=>renderEvent(event)).join('') : html`<div class="agenda-empty">这一天还没有日程<br><span>给自己一点自由的时间。</span></div>`}</div></div>
+    <div class="agenda"><div class="agenda-date"><b>${formatAgendaDate(selectedDay)}</b><span class="agenda-weekday">${formatAgendaWeekday(selectedDay)}</span></div>${items.length ? items.map(event=>renderEvent(event)).join('') : html`<div class="agenda-empty">这一天还没有日程<br><span>给自己一点自由的时间。</span></div>`}</div></div>
     ${calendarErrors.map(error=>html`<p class="inline-error">${escape(error)}</p>`).join('')}${calendarWarnings.map(warning=>html`<p class="hint">${escape(warning)}</p>`).join('')}
     <div class="source-list">${store().calendars.map(source=>html`<div><span>${icon('calendar')}${escape(source.name)}<small>${dateTime(source.importedAt)} 导入</small></span>${button('calendar-refresh',t('刷新'),'','text-button',`data-id="${escape(source.id)}"${editDisabled()}`)}${button('calendar-open',t('打开'),'','text-button',`data-id="${escape(source.id)}"`)}${button('calendar-remove',t('移除'),'','text-button danger',`data-id="${escape(source.id)}"${editDisabled()}`)}</div>`).join('')}</div>${!store().calendars.length ? html`<p class="hint">只读取你选择的本地 .ics 文件；重新导入同一路径会更新日程。</p>` : ''}`;
 }
 function renderNotes(): string {
   const filtered = searchNotes(store().notes, search), note = store().notes.find(n => n.id === selectedNote);
-  return html`<div class="section-heading"><div><span class="eyebrow">QUICK NOTES</span><h1>接住一闪而过的想法</h1></div>${button('note-new', t('新建笔记'), 'plus', 'subtle', editDisabled())}</div>
+  return html`<div class="widget-header">${icon('notes')}<b>${t('笔记')}</b><span class="grow"></span>${button('note-new', t('新建笔记'), 'plus', 'subtle', editDisabled())}</div>
     <div class="notes-layout"><aside class="note-sidebar"><input type="search" id="note-search" placeholder="搜索笔记…" aria-label="搜索笔记" value="${escape(search)}"><div id="note-list">${renderNoteList(filtered)}</div></aside><div class="note-editor">${note ? html`<input id="note-title" value="${escape(note.title)}" placeholder="未命名笔记" aria-label="笔记标题" maxlength="200"${editDisabled()}><textarea id="note-content" placeholder="从这里开始写…" aria-label="笔记内容" spellcheck="false"${editDisabled()}>${escape(note.content)}</textarea><div class="editor-toolbar"><span id="note-length">${note.content.length}${t(' 字', ' characters')}</span>${button('note-export-md', t('导出 Markdown'), '', 'text-button')}${button('note-export-txt', 'TXT', '', 'text-button')}${store().activeSession ? button('note-link', t('关联任务'), 'link', 'text-button', editDisabled()) : ''}${button('note-delete', t('删除'), '', 'text-button danger', editDisabled())}</div>` : empty(t('留下一个想法'), store().notes.length ? t('选择一篇笔记，继续上次的思路。') : t('笔记自动保存到本机，支持 Markdown 原文导出。'), button('note-new', t('写第一篇笔记'), 'plus', 'primary', editDisabled()))}</div></div>
     ${deleted ? html`<div class="undo-bar">已删除「${escape(displayNoteTitle(deleted))}」${button('note-undo', t('撤销删除'), '', 'text-button', editDisabled())}</div>` : ''}`;
 }
@@ -297,7 +308,7 @@ function renderNoteList(notes: Note[]): string {
   return notes.length ? notes.map(n => html`<button class="note-item ${n.id === selectedNote ? 'selected' : ''}" data-action="note-select" data-id="${escape(n.id)}"><strong>${escape(displayNoteTitle(n))}</strong><span>${escape(n.content.replace(/\n/g, ' ').slice(0, 65) || t('还没有内容'))}</span><small>${dateTime(n.updatedAt)}</small></button>`).join('') : html`<p class="hint">${t(search ? t('没有匹配的笔记') : t('你的笔记会出现在这里'))}</p>`;
 }
 function renderFiles(): string {
-  return html`<div class="section-heading"><div><span class="eyebrow">FILE SHELF</span><h1>常用文件，触手可及</h1></div>${button('files-refresh',t('刷新文件状态','Refresh files'),'','text-button',fileStatusBusy ? 'disabled' : '')}${button('files-add', t('添加文件'), 'plus', 'subtle', editDisabled())}</div>
+  return html`<div class="widget-header">${icon('files')}<b>${t('文件架')}</b><span class="grow"></span>${button('files-refresh',t('刷新文件状态','Refresh files'),'','text-button',fileStatusBusy ? 'disabled' : '')}${button('files-add', t('添加文件'), 'plus', 'subtle', editDisabled())}</div>
     <div class="drop-zone"><span>${icon('files')}</span><b>把文件拖到岛上</b><small>保留原位置，随时打开或定位文件</small></div>
     ${fileStatusError ? html`<p class="inline-error">${escape(fileStatusError)}</p>` : ''}<div class="file-list">${store().files.map(f => { const status=fileStatuses.get(f.path.toLocaleLowerCase()); return html`<article class="file-row" data-file-id="${escape(f.id)}" data-available="${status?.available ?? 'unknown'}"><div class="file-symbol">${icon(f.isDirectory ? 'files' : 'notes')}</div><div class="grow"><strong title="${escape(f.path)}">${escape(f.name)}</strong><small>${escape(f.path)}</small><small class="file-status">${status ? status.available ? (status.isDirectory ? t('文件夹','Folder') : formatFileSize(status.sizeBytes)) : escape(status.error || t('文件暂不可用','File unavailable')) : t(native ? '正在检查文件…' : '浏览器无法验证本地路径',native ? 'Checking file…' : 'Local paths cannot be checked in the preview')}</small></div>${button('file-open', t('打开'), '', 'subtle', `data-id="${escape(f.id)}"`)}${button('file-copy', t('复制文件'), '', 'text-button', `data-id="${escape(f.id)}"`)}${button('file-drag', t('拖出文件'), '', 'text-button', `data-drag-file="${escape(f.id)}"`)}${button('file-reveal', t('定位'), '', 'text-button', `data-id="${escape(f.id)}"`)}${button('file-remove', '', 'close', 'icon-button', html`aria-label="移除 ${escape(f.name)}" data-id="${escape(f.id)}"${editDisabled()}`)}</article>`; }).join('')}</div><p class="hint">${t(store().files.length ? t('移除文件引用不会删除磁盘原文件。任务历史保留独立文件快照。') : t('文件架还是空的。添加文件后，这里就是你的临时工作台。'))}</p>`;
 }
@@ -333,7 +344,8 @@ function renderRecentHistory(): string {
   return html`<div class="overview-heading history-label"><h3>${t('最近任务','Recent tasks')}</h3>${button('flow-history',t('全部历史','All history'),'arrow','text-button')}</div>${items.length ? items.map(session=>renderSession(session,false)).join('') : html`<p class="hint">完成的任务会留在这里，笔记和文件关联也会一起保存。</p>`}`;
 }
 function renderFlow(): string {
-  const title = html`<div class="section-heading"><div><span class="eyebrow">NOOKFLOW</span><h1>${selectedHistory ? t('任务详情','Task details') : allHistory ? t('全部历史','All history') : t('让思路停留在任务里')}</h1></div><span class="count-label">${store().history.length}${t(' 次完成',' completed')}</span></div>`;
+  const heading = selectedHistory ? t('任务详情','Task details') : allHistory ? t('全部历史','All history') : 'NookFlow';
+  const title = html`<div class="widget-header">${icon('flow')}<b>${heading}</b><span class="grow"></span><span class="count-label">${store().history.length}${t(' 次完成',' completed')}</span></div>`;
   if (selectedHistory) {
     const session = store().history.find(item=>item.id===selectedHistory);
     return title + button('flow-history-back',t('返回任务列表','Back to tasks'),'','text-button') + (session ? renderSession(session,false,true) : html`<p class="hint">${t('任务记录不存在')}</p>`);
@@ -1066,8 +1078,20 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide',()=>{ lyricController.cancel(); calendarController?.abort(); calendarImportController?.abort(); refreshScheduler.cancel(); calendarClient.dispose(); });
 darkMedia.addEventListener('change', () => { applyVisualPreferences(); });
 reducedMedia.addEventListener('change', () => { applyVisualPreferences(); void loadSelectedGif(); updateClock(); });
+/** WebView2 有时把页面按 1.6 缩放渲染（系统 125%），导致 CSS 视口变窄、触发紧凑断点。把缩放归一到系统 DPI，保证 800 逻辑宽 = mac 面板宽。 */
+async function normalizeZoom(): Promise<void> {
+  if (!native) return;
+  try {
+    const win = getCurrentWebviewWindow();
+    const scale = await win.scaleFactor();
+    const dpr = window.devicePixelRatio || 1;
+    if (Math.abs(scale - dpr) > 0.02) { await win.setZoom(scale / dpr); await new Promise(resolve => setTimeout(resolve, 180)); }
+  } catch { /* 缩放失败不影响功能 */ }
+}
+
 async function init(): Promise<void> {
   await storage.load();
+  await normalizeZoom();
   let loginError: unknown = null;
   if (native && !storage.blocked) {
     try { store().settings.launchAtLogin = await bridge.getLogin(); }

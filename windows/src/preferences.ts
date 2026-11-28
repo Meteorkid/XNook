@@ -12,8 +12,8 @@ export interface Preferences {
   autoCheckUpdates: boolean; launchAtLogin: boolean; visibleOnAllDesktops: boolean;
 }
 export const defaultPreferences: Preferences = {
-  appearance: 'dark', language: 'auto', panelWidth: 620, panelHeight: 590, islandWidth: 300, islandHeight: 52,
-  lyricsIslandWidth: 360, lyricsIslandHeight: 72, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
+  appearance: 'dark', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
+  lyricsIslandWidth: 263, lyricsIslandHeight: 62, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
   reminderEnabled: false, reminderLeadMinutes: 5, reminderSound: 'default', quietHoursEnabled: false, quietHoursStart: '22:00', quietHoursEnd: '07:00',

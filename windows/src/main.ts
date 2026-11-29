@@ -20,11 +20,17 @@ import { planReminders, RefreshScheduler } from './calendar-services';
 import { calendarSourceColor, eventsForDay, eventStatus, overviewEvents, visibleDates } from './calendar-view';
 import { fileStatusMap, formatFileSize, type FileStatus } from './file-status';
 import { PillGesture } from './pill-gesture';
+import {
+  canvasAllowedColumns, canvasAllowedRows, canvasLayoutError, canvasMinimumRows, canvasModuleIds, canvasProfileNameError, canvasTemplateLayout,
+  canvasTemplates, defaultCanvasLayout, deleteCanvasProfile, isValidCanvasLayout, moveCanvasModule, normalizeCanvasLayout,
+  resizeCanvasModule, reorderCanvasModule, saveCanvasProfile, setCanvasModuleVisible, type CanvasLayout, type CanvasModuleId,
+} from './canvas';
 
-type View = 'overview' | 'media' | 'calendar' | 'notes' | 'files' | 'flow' | 'settings';
-const labels: Record<View, string> = { overview: '概览', media: '音乐', calendar: '日历', notes: '笔记', files: '文件架', flow: 'NookFlow', settings: '设置' };
+type View = 'overview' | 'canvas' | 'media' | 'calendar' | 'notes' | 'files' | 'flow' | 'settings';
+const labels: Record<View, string> = { overview: '概览', canvas: '画布', media: '音乐', calendar: '日历', notes: '笔记', files: '文件架', flow: 'NookFlow', settings: '设置' };
 const shapes: Record<string, string> = {
   overview: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  canvas: '<rect x="3" y="4" width="8" height="7" rx="2"/><rect x="13" y="4" width="8" height="4" rx="2"/><rect x="3" y="13" width="5" height="7" rx="2"/><rect x="10" y="10" width="11" height="10" rx="2"/>',
   media: '<path d="M9 18V5l12-2v13M9 8l12-2"/><ellipse cx="6" cy="18" rx="3" ry="3"/><ellipse cx="18" cy="16" rx="3" ry="3"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2m-8 3h2"/>',
   notes: '<path d="M15 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3V9zM15 3v6h6M7 13h10m-10 4h7"/>',
@@ -78,6 +84,13 @@ const ambientPaletteCache = new Map<string, AmbientPalette>();
 let ambientGeneration = 0;
 const activities = new ActivityCenter();
 let lastDeadlineCheck = 0;
+let canvasEditing = false;
+let canvasDraft: CanvasLayout | null = null;
+let canvasSelected: CanvasModuleId = 'media';
+let canvasLibraryOpen = false;
+let canvasLibraryError = '';
+let canvasRenamingId: string | null = null;
+let canvasRenamingDraft = '';
 let mediaContentDirty = false, mediaSelectorDirty = false, seeking = false;
 let recordingShortcut = false;
 let hotkeyListenerReady = false, hotkeyEventCount = 0, hotkeyListenerError = '';
@@ -114,7 +127,7 @@ const editDisabled = (): string => storage.blocked ? ' disabled' : '';
 const reduceMotion = (): boolean => store().settings.reduceMotion || reducedMedia.matches;
 const tickerVisible = (): boolean => activityVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled));
 const activityVisible = (): boolean => !expanded && !!activities.current && store().settings.activityNotificationsEnabled;
-const visibleWidgets = (): View[] => ['overview', ...store().settings.enabledWidgets, 'flow'];
+const visibleWidgets = (): View[] => ['overview', 'canvas', ...store().settings.enabledWidgets, 'flow'];
 function activeTicker(): string {
   if (activityVisible() && activities.current) return activities.current.title;
   if (store().settings.lyricsEnabled) {
@@ -321,6 +334,7 @@ function render(): void {
 }
 function renderView(): string {
   if (view === 'overview') return renderOverview();
+  if (view === 'canvas') return renderCanvas();
   if (view === 'media') return html`<div id="media-panel" class="ambient-surface" data-media-ambient>${renderMedia()}</div>`;
   if (view === 'calendar') return renderCalendar();
   if (view === 'notes') return renderNotes();
@@ -339,6 +353,78 @@ function renderOverview(): string {
     ${store().settings.enabledWidgets.includes('notes') ? html`<section class="overview-card overview-tool" data-widget="notes" style="order:${store().settings.enabledWidgets.indexOf('notes')}"><div class="overview-heading"><span class="card-label">随手记</span>${button('view:notes',t('查看全部','View all'),'arrow','text-button')}</div>${button('note-new',t('新建笔记'),'plus','subtle',editDisabled())}<div class="overview-list">${recentNotes.length ? recentNotes.map(note=>button('overview-note',escape(displayNoteTitle(note)),'notes','overview-item',`data-id="${escape(note.id)}"`,true)).join('') : html`<small>${t('你的笔记会出现在这里')}</small>`}</div></section>` : ''}
     ${store().settings.enabledWidgets.includes('files') ? html`<section class="overview-card overview-tool" data-widget="files" style="order:${store().settings.enabledWidgets.indexOf('files')}"><div class="overview-heading"><span class="card-label">文件架</span>${button('view:files',t('查看全部','View all'),'arrow','text-button')}</div>${button('files-add',t('添加文件'),'plus','subtle',editDisabled())}<div class="overview-list">${store().files.slice(0,4).map(file=>button('file-open',escape(file.name),'files','overview-item',`data-id="${escape(file.id)}" title="${escape(file.path)}"`,true)).join('') || html`<small>${t('文件架还是空的。','Your file shelf is empty.')}</small>`}</div></section>` : ''}
     </div>${renderRecentHistory()}`;
+}
+const canvasModuleMeta: Record<CanvasModuleId, { label: string; labelEn: string; icon: string; view: View }> = {
+  media: { label: '媒体', labelEn: 'Media', icon: 'media', view: 'media' },
+  calendar: { label: '日历', labelEn: 'Calendar', icon: 'calendar', view: 'calendar' },
+  notes: { label: '笔记', labelEn: 'Notes', icon: 'notes', view: 'notes' },
+  tray: { label: '文件托盘', labelEn: 'File tray', icon: 'files', view: 'files' },
+  currentTask: { label: '当前任务', labelEn: 'Current task', icon: 'flow', view: 'flow' },
+  recentTasks: { label: '最近任务', labelEn: 'Recent tasks', icon: 'flow', view: 'flow' },
+};
+function canvasCurrentLayout(): CanvasLayout { return canvasEditing && canvasDraft ? canvasDraft : store().panelLayout; }
+function canvasSelectedItem(layout: CanvasLayout): CanvasPlacementLike | undefined { return layout.items.find(item => item.id === canvasSelected); }
+type CanvasPlacementLike = CanvasLayout['items'][number];
+function canvasGridStyle(item: CanvasPlacementLike): string {
+  return `grid-column:${item.column + 1} / span ${item.columns};grid-row:${item.row + 1} / span ${item.rows}`;
+}
+function canvasModuleHeader(item: CanvasPlacementLike, editing: boolean): string {
+  const meta = canvasModuleMeta[item.id];
+  if (editing) {
+    return html`<div class="canvas-module-head is-draggable" data-canvas-drag="${item.id}" title="${t('拖动移动模块','Drag to move this module')}"><span class="canvas-grip" aria-hidden="true">⠿</span>${icon(meta.icon)}<b>${t(meta.label, meta.labelEn)}</b><small>${item.columns} × ${item.rows}</small></div>`;
+  }
+  return html`<div class="canvas-module-head">${icon(meta.icon)}<b>${t(meta.label, meta.labelEn)}</b><span class="grow"></span>${button(`view:${meta.view}`, t('打开','Open'), 'arrow', 'text-button')}</div>`;
+}
+function renderCanvasModuleBody(id: CanvasModuleId): string {
+  if (id === 'media') {
+    if (!media.available) return html`<div class="canvas-placeholder">${icon('media')}<p>${t('等待音乐响起','Waiting for playback')}</p><small>${t('连接 Windows 系统媒体会话','Connect a Windows media session')}</small></div>`;
+    return html`<div class="canvas-media">${media.artwork ? html`<img src="${escape(media.artwork)}" alt="${escape(media.title || '专辑封面')}" onerror="this.hidden=true">` : html`<span class="canvas-media-art">${icon('media')}</span>`}<div><strong>${escape(media.title || t('未知曲目'))}</strong><small>${escape(media.artist || t('未知艺术家'))}</small></div></div><div id="overview-media-controls">${renderOverviewMediaControls()}</div>`;
+  }
+  if (id === 'calendar') {
+    const selected = new Date(`${selectedDay}T12:00:00`), agenda = overviewEvents(events, selected).slice(0, 3);
+    const dates = Array.from({ length: 7 }, (_, index) => { const date = new Date(selected); date.setDate(date.getDate() + index - 3); return date; });
+    return html`<div class="canvas-dates">${dates.map(date => button(`overview-day:${dayKey(date)}`, String(date.getDate()), '', `day ${dayKey(date) === selectedDay ? 'selected' : ''}`, `aria-label="${dayKey(date)}"`)).join('')}</div><div class="canvas-agenda">${agenda.length ? agenda.map(event => html`<div class="canvas-event"><span>${event.allDay ? t('全天','All day') : new Date(event.start).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span><strong>${escape(event.title)}</strong></div>`).join('') : html`<p class="hint">${t('这一天还没有日程','No events on this day')}</p>`}</div>`;
+  }
+  if (id === 'notes') {
+    const recent = searchNotes(store().notes, '').slice(0, 3);
+    return html`<div class="canvas-list">${recent.length ? recent.map(note => button('overview-note', escape(displayNoteTitle(note)), 'notes', 'canvas-row', `data-id="${escape(note.id)}"`, true)).join('') : html`<p class="hint">${t('你的笔记会出现在这里','Your notes will appear here')}</p>`}</div>${button('note-new', t('新建笔记','New note'), 'plus', 'subtle', editDisabled())}`;
+  }
+  if (id === 'tray') {
+    return html`<div class="canvas-list">${store().files.length ? store().files.slice(0, 3).map(file => button('file-open', escape(file.name), 'files', 'canvas-row', `data-id="${escape(file.id)}" title="${escape(file.path)}"`, true)).join('') : html`<p class="hint">${t('文件架还是空的','Your file shelf is empty')}</p>`}</div>${button('files-add', t('添加文件','Add file'), 'plus', 'subtle', editDisabled())}`;
+  }
+  if (id === 'currentTask') {
+    const session = store().activeSession;
+    if (!session) return renderStartForm(true);
+    return html`<article class="canvas-session"><span class="card-label">${t('进行中','In progress')}</span><strong>${escape(session.title)}</strong><small><span data-elapsed></span></small>${session.scheduledEndAt ? html`<small>${t('计划结束 ','Ends ')}${dateTime(session.scheduledEndAt)}</small>` : ''}<div class="canvas-actions">${button('flow-end', t('结束任务','End task'), 'check', 'subtle', editDisabled())}${button('view:flow', t('打开 NookFlow','Open NookFlow'), 'arrow', 'text-button')}</div></article>`;
+  }
+  const items = historyPage(store().history, 0, Math.min(3, Math.max(1, store().settings.historyLimit))).items;
+  return html`<div class="canvas-list">${items.length ? items.map(session => html`<button class="canvas-row" data-action="flow-history-detail" data-id="${escape(session.id)}"><strong>${escape(session.title)}</strong><small>${dateTime(session.startedAt)} · ${Math.max(1, Math.round((+new Date(session.endedAt!) - +new Date(session.startedAt)) / 60000))}${t(' 分钟',' min')}</small></button>`).join('') : html`<p class="hint">${t('完成的任务会留在这里','Completed tasks will appear here')}</p>`}</div>`;
+}
+function renderCanvasToolbar(layout: CanvasLayout): string {
+  const item = canvasSelectedItem(layout);
+  const hidden = layout.items.filter(candidate => !candidate.isVisible);
+  return html`<section class="canvas-editor" aria-label="${t('画布布局编辑器','Canvas layout editor')}"><div class="canvas-editor-top"><b>${t('编辑画布','Edit canvas')}</b><span class="canvas-editor-state">${t(canvasDraft && canvasDraft.items.some((candidate, index) => JSON.stringify(candidate) !== JSON.stringify(store().panelLayout.items[index])) ? '未保存' : '未修改', canvasDraft ? 'Unsaved' : 'No edits')}</span><span class="grow"></span>${button('canvas-library-open', t('布局方案…','Layouts…'), '','text-button')}${button('canvas-default', t('恢复默认','Default'), '','text-button')}${button('canvas-cancel', t('取消'), '','subtle')}${button('canvas-save', t('保存布局','Save layout'), 'check','primary')}</div>
+    <div class="canvas-editor-controls"><label>${t('组件','Module')}<select id="canvas-module">${canvasModuleIds.map(id => html`<option value="${id}" ${canvasSelected === id ? 'selected' : ''}>${t(canvasModuleMeta[id].label, canvasModuleMeta[id].labelEn)}${layout.items.find(candidate => candidate.id === id)?.isVisible ? '' : ` · ${t('已隐藏','Hidden')}`}</option>`).join('')}</select></label>
+    <label>${t('宽度','Width')}<select id="canvas-width">${canvasAllowedColumns.map(value => html`<option value="${value}" ${item?.columns === value ? 'selected' : ''}>${value} / 12</option>`).join('')}</select></label>
+    <label>${t('高度','Height')}<select id="canvas-height">${canvasAllowedRows.filter(value => value >= canvasMinimumRows[canvasSelected]).map(value => html`<option value="${value}" ${item?.rows === value ? 'selected' : ''}>${value} ${t('行','rows')}</option>`).join('')}</select></label>
+    <label class="canvas-check"><input id="canvas-visible" type="checkbox" ${item?.isVisible ? 'checked' : ''}>${t('显示','Visible')}</label>
+    <span class="canvas-nudge"><button data-action="canvas-nudge" data-dir="up" aria-label="${t('上移','Move up')}" ${item && item.row > 0 ? '' : 'disabled'}>↑</button><button data-action="canvas-nudge" data-dir="down" aria-label="${t('下移','Move down')}" ${item && item.row + item.rows < 64 ? '' : 'disabled'}>↓</button><button data-action="canvas-nudge" data-dir="left" aria-label="${t('左移','Move left')}" ${item && item.column > 0 ? '' : 'disabled'}>←</button><button data-action="canvas-nudge" data-dir="right" aria-label="${t('右移','Move right')}" ${item && item.column + item.columns < 12 ? '' : 'disabled'}>→</button></span></div>
+    <p class="hint">${t('拖动卡片标题移动，拖右下角调整尺寸；工具栏也可微调。隐藏的模块不会占用画布。','Drag a card title to move it, drag the lower-right corner to resize, or use the toolbar. Hidden modules do not occupy the canvas.')}</p>
+    ${hidden.length ? html`<div class="canvas-hidden">${hidden.map(candidate => button('canvas-show-module', t(canvasModuleMeta[candidate.id].label, canvasModuleMeta[candidate.id].labelEn), 'plus', 'text-button', `data-id="${candidate.id}"`)).join('')}</div>` : ''}</section>`;
+}
+function renderCanvasLibrary(layout: CanvasLayout): string {
+  return html`<section class="canvas-library" aria-label="${t('布局方案库','Layout library')}"><div class="canvas-library-head"><b>${t('布局方案','Layout library')}</b><span class="grow"></span>${button('canvas-library-close','','close','icon-button',html`aria-label="${t('关闭布局方案库','Close layout library')}"`)}</div><p class="hint">${t('内置布局或已保存方案会载入当前编辑草稿；未在编辑时直接应用。','Built-in or saved layouts load into the current draft; outside editing they apply immediately.')}</p>
+    <div class="canvas-library-section">${t('内置布局','Built-in layouts')}</div><div class="canvas-library-grid">${canvasTemplates.map(template => html`<button class="canvas-library-item" data-action="canvas-template" data-id="${template.id}"><b>${t(template.label, template.labelEn)}</b><small>${t(template.summary, template.summaryEn)}</small></button>`).join('')}</div>
+    <div class="canvas-library-section">${t('我的布局','My layouts')} <span class="count-label">${store().panelLayoutProfiles.length} / 50</span></div>${store().panelLayoutProfiles.length ? html`<div class="canvas-profile-list">${store().panelLayoutProfiles.map(profile => html`<div class="canvas-profile">${canvasRenamingId === profile.id ? html`<input id="canvas-rename-name" maxlength="40" value="${escape(canvasRenamingDraft)}" aria-label="${t('新方案名称','New layout name')}"><button class="subtle" data-action="canvas-profile-rename-save" data-id="${escape(profile.id)}">${t('保存','Save')}</button><button class="text-button" data-action="canvas-profile-rename-cancel">${t('取消','Cancel')}</button>` : html`<button class="canvas-profile-name" data-action="canvas-profile-apply" data-id="${escape(profile.id)}"><b>${escape(profile.name)}</b><small>${profile.configuration.items.filter(candidate => candidate.isVisible).length} ${t('个组件','modules')}</small></button><span class="canvas-profile-tools">${button('canvas-profile-rename-start', t('改名'), '', 'text-button', `data-id="${escape(profile.id)}"`)}${button('canvas-profile-update', t('更新'), '', 'text-button', `data-id="${escape(profile.id)}"`)}${button('canvas-profile-delete','','close','icon-button',html`aria-label="${t('删除 ','Delete ')}${escape(profile.name)}" data-id="${escape(profile.id)}"`)}</span>`}</div>`).join('')}</div>` : html`<p class="hint">${t('将当前画布另存为方案，随时切换回来。','Save the current canvas as a layout and switch back anytime.')}</p>`}
+    <div class="canvas-profile-save"><input id="canvas-profile-name" maxlength="40" placeholder="${t('方案名称','Layout name')}" aria-label="${t('方案名称','Layout name')}"><button class="subtle" data-action="canvas-profile-save">${t('另存当前布局','Save current layout')}</button></div>
+    ${canvasLibraryError ? html`<p class="inline-error">${escape(canvasLibraryError)}</p>` : ''}</section>`;
+}
+function renderCanvas(): string {
+  const layout = canvasCurrentLayout();
+  const visible = layout.items.filter(item => item.isVisible).sort((left, right) => left.row - right.row || left.column - right.column || left.id.localeCompare(right.id));
+  return html`<div class="canvas-page" data-canvas-page><div class="widget-header canvas-page-head">${icon('canvas')}<b>${t('画布','Canvas')}</b><span class="grow"></span><span class="count-label">${visible.length} ${t('个组件','modules')}</span>${canvasEditing ? '' : button('canvas-edit', t('编辑布局','Edit layout'), 'settings', 'subtle')}${button('canvas-library-open', t('布局方案…','Layouts…'), '','text-button')}</div><p class="hint">${t('12 列自由画布：拖动、缩放并保存为布局方案。','A free 12-column canvas: move, resize and save layouts.')}</p>
+    ${canvasEditing ? renderCanvasToolbar(layout) : ''}${canvasLibraryOpen ? renderCanvasLibrary(layout) : ''}
+    ${visible.length ? html`<div class="canvas-grid" data-canvas-grid>${visible.map(item => html`<section class="canvas-module${item.id === 'media' ? ' ambient-surface' : ''}${canvasEditing ? ' is-editing' : ''}${canvasEditing && canvasSelected === item.id ? ' is-selected' : ''}" data-module="${item.id}"${item.id === 'media' ? ' data-media-ambient' : ''} style="${canvasGridStyle(item)}">${canvasModuleHeader(item, canvasEditing)}<div class="canvas-module-body">${renderCanvasModuleBody(item.id)}</div>${canvasEditing ? html`<button class="canvas-resize" data-canvas-resize="${item.id}" aria-label="${t('调整 ','Resize ')}${t(canvasModuleMeta[item.id].label, canvasModuleMeta[item.id].labelEn)}"></button>` : ''}</section>`).join('')}</div>` : html`<div class="empty">${icon('canvas')}<strong>${t('画布上没有模块','No modules on the canvas')}</strong>${button('canvas-default', t('恢复默认布局','Restore default layout'),'','primary')}</div>`}</div>`;
 }
 function renderOverviewMediaControls(): string {
   const attributes = `data-source-id="${escape(media.sourceId)}" data-session-token="${escape(media.sessionToken || '')}"`;
@@ -511,7 +597,32 @@ async function importCalendar(file: CalendarFile): Promise<void> {
   } catch (error) { if (!controller.signal.aborted) throw error; }
   finally { if (calendarImportController === controller) calendarImportController = null; }
 }
+function canvasFirstVisible(layout: CanvasLayout): CanvasModuleId {
+  return layout.items.filter(item => item.isVisible).sort((a, b) => a.row - b.row || a.column - b.column)[0]?.id ?? 'media';
+}
+function saveCanvasDraft(): Promise<void> {
+  if (!canvasDraft) return Promise.resolve();
+  return (async () => {
+    const layout = normalizeCanvasLayout(canvasDraft);
+    const error = canvasLayoutError(layout);
+    if (error) throw new Error(error);
+    storage.mutate(candidate => { candidate.panelLayout = layout; });
+    canvasDraft = null; canvasEditing = false; canvasLibraryOpen = false; canvasLibraryError = '';
+    render();
+    await persist(); toast(t('画布布局已保存','Canvas layout saved'));
+  })();
+}
+async function loadCanvasLayout(layout: CanvasLayout): Promise<void> {
+  if (!isValidCanvasLayout(layout)) throw new Error(t('布局配置无效','The layout configuration is invalid'));
+  const clean = structuredClone(layout);
+  if (canvasEditing) { canvasDraft = clean; canvasSelected = canvasFirstVisible(clean); canvasLibraryOpen = false; canvasLibraryError = ''; render(); return; }
+  storage.mutate(candidate => { candidate.panelLayout = clean; });
+  canvasSelected = canvasFirstVisible(clean);
+  canvasLibraryOpen = false; canvasLibraryError = '';
+  render(); await persist();
+}
 async function selectView(next: View): Promise<void> {
+  if (next !== 'canvas' && canvasEditing) { canvasEditing = false; canvasDraft = null; canvasLibraryOpen = false; canvasLibraryError = ''; toast(t('未保存的画布修改已放弃','Unsaved canvas changes were discarded')); }
   view = next; expanded = true; expandedByHover = false; panelActionAt = Date.now();
   if (view === 'notes' && !selectedNote) selectedNote = searchNotes(store().notes, '')[0]?.id || null;
   if (view === 'calendar') void refreshCalendarView();
@@ -584,6 +695,99 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     }); return;
   }
   if (name === 'updates-check') { updateStatus = await bridge.updates(true); if (view === 'settings') render(); return; }
+  if (name === 'canvas-edit') {
+    if (storage.blocked) throw new Error(t('存储受保护'));
+    canvasDraft = structuredClone(store().panelLayout);
+    canvasEditing = true; canvasLibraryOpen = false; canvasLibraryError = '';
+    canvasSelected = canvasFirstVisible(canvasDraft); render(); return;
+  }
+  if (name === 'canvas-save') { await saveCanvasDraft(); return; }
+  if (name === 'canvas-cancel') {
+    canvasEditing = false; canvasDraft = null; canvasLibraryOpen = false; canvasLibraryError = '';
+    render(); return;
+  }
+  if (name === 'canvas-default') {
+    const layout = defaultCanvasLayout();
+    if (canvasEditing) { canvasDraft = layout; canvasSelected = canvasFirstVisible(layout); canvasLibraryOpen = false; render(); }
+    else await loadCanvasLayout(layout);
+    return;
+  }
+  if (name === 'canvas-nudge') {
+    if (!canvasEditing || !canvasDraft) return;
+    const item = canvasSelectedItem(canvasDraft); if (!item) return;
+    const direction = element.dataset.dir;
+    const column = item.column + (direction === 'left' ? -1 : direction === 'right' ? 1 : 0);
+    const row = item.row + (direction === 'up' ? -1 : direction === 'down' ? 1 : 0);
+    canvasDraft = moveCanvasModule(canvasDraft, item.id, column, row); canvasSelected = item.id; render(); return;
+  }
+  if (name === 'canvas-show-module') {
+    if (!canvasEditing || !canvasDraft) return;
+    const id = element.dataset.id as CanvasModuleId;
+    canvasDraft = setCanvasModuleVisible(canvasDraft, id, true); canvasSelected = id; render(); return;
+  }
+  if (name === 'canvas-library-open') {
+    canvasLibraryOpen = true; canvasLibraryError = ''; render(); return;
+  }
+  if (name === 'canvas-library-close') { canvasLibraryOpen = false; canvasLibraryError = ''; render(); return; }
+  if (name === 'canvas-template') {
+    const template = canvasTemplates.find(candidate => candidate.id === element.dataset.id);
+    if (!template) return;
+    if (canvasEditing && canvasDraft) { canvasDraft = canvasTemplateLayout(template.id); canvasSelected = canvasFirstVisible(canvasDraft); canvasLibraryOpen = false; render(); }
+    else await loadCanvasLayout(canvasTemplateLayout(template.id));
+    return;
+  }
+  if (name === 'canvas-profile-save') {
+    const input = document.querySelector<HTMLInputElement>('#canvas-profile-name');
+    if (!input) return;
+    const layout = normalizeCanvasLayout(canvasCurrentLayout());
+    const fallback = `${t('画布方案','Canvas layout')} ${store().panelLayoutProfiles.length + 1}`;
+    const profiles = saveCanvasProfile(store().panelLayoutProfiles, input.value.trim() || fallback, layout, crypto.randomUUID());
+    storage.mutate(candidate => { candidate.panelLayoutProfiles = profiles; });
+    canvasLibraryError = ''; canvasRenamingId = null; render(); await persist(); toast(t('布局方案已保存','Layout saved')); return;
+  }
+  if (name === 'canvas-profile-rename-start') {
+    const profile = store().panelLayoutProfiles.find(candidate => candidate.id === element.dataset.id);
+    if (!profile) return;
+    canvasRenamingId = profile.id; canvasRenamingDraft = profile.name; render();
+    document.querySelector<HTMLInputElement>('#canvas-rename-name')?.focus(); return;
+  }
+  if (name === 'canvas-profile-rename-cancel') { canvasRenamingId = null; canvasRenamingDraft = ''; render(); return; }
+  if (name === 'canvas-profile-rename-save') {
+    const profile = store().panelLayoutProfiles.find(candidate => candidate.id === element.dataset.id);
+    const input = document.querySelector<HTMLInputElement>('#canvas-rename-name');
+    if (!profile || !input) return;
+    const error = canvasProfileNameError(input.value, store().panelLayoutProfiles, profile.id);
+    if (error) { canvasLibraryError = error; render(); return; }
+    storage.mutate(candidate => {
+      const target = candidate.panelLayoutProfiles.find(item => item.id === profile.id);
+      if (target) target.name = input.value.trim();
+    });
+    canvasRenamingId = null; canvasRenamingDraft = ''; canvasLibraryError = ''; render(); await persist(); return;
+  }
+  if (name === 'canvas-profile-update') {
+    const profile = store().panelLayoutProfiles.find(candidate => candidate.id === element.dataset.id);
+    if (!profile) return;
+    const layout = normalizeCanvasLayout(canvasCurrentLayout());
+    storage.mutate(candidate => {
+      const target = candidate.panelLayoutProfiles.find(item => item.id === profile.id);
+      if (target) target.configuration = structuredClone(layout);
+    });
+    canvasLibraryError = ''; render(); await persist(); toast(`${t('已更新布局方案','Layout updated')} · ${profile.name}`); return;
+  }
+  if (name === 'canvas-profile-apply') {
+    const profile = store().panelLayoutProfiles.find(candidate => candidate.id === element.dataset.id);
+    if (profile) await loadCanvasLayout(profile.configuration);
+    return;
+  }
+  if (name === 'canvas-profile-delete') {
+    const profile = store().panelLayoutProfiles.find(candidate => candidate.id === element.dataset.id);
+    if (!profile) return;
+    await confirmAction(t('删除布局方案？'), `${t('将删除「','Delete "')}${profile.name}${t('」。画布当前排列不会改变。','". The current canvas arrangement will not change.')}`, async () => {
+      storage.mutate(candidate => { candidate.panelLayoutProfiles = deleteCanvasProfile(candidate.panelLayoutProfiles, profile.id); });
+      canvasLibraryError = ''; canvasRenamingId = null; render(); await persist(); toast(`${t('已删除布局方案','Layout deleted')} · ${profile.name}`);
+    });
+    return;
+  }
   if (name === 'layout-move') {
     const id = element.dataset.id as WidgetId, delta = Number(element.dataset.delta);
     if (delta) await setPreference('enabledWidgets', moveWidget(store().settings.enabledWidgets, id, delta));
@@ -634,7 +838,7 @@ async function action(name: string, element: HTMLElement): Promise<void> {
   if (name === 'diagnostics-copy') {
     const settings = store().settings;
     const diagnostics = {
-      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.1', userAgent: navigator.userAgent,
+      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.2', userAgent: navigator.userAgent,
       viewport: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, appearance: settings.appearance, language: settings.language,
       panel: `${settings.panelWidth}x${settings.panelHeight}`, island: `${settings.islandWidth}x${settings.islandHeight}`,
       widgets: settings.enabledWidgets, savedLayouts: settings.savedLayouts?.length || 0, globalShortcut: settings.globalShortcut,
@@ -848,6 +1052,20 @@ root.addEventListener('change', event => {
   void perform(async () => {
     ensureEditing();
     panelActionAt = Date.now();
+    if (target.id === 'canvas-module' && canvasEditing) {
+      canvasSelected = target.value as CanvasModuleId; render(); return;
+    }
+    if (target.id === 'canvas-width' && canvasEditing && canvasDraft) {
+      const item = canvasSelectedItem(canvasDraft); if (!item) return;
+      canvasDraft = resizeCanvasModule(canvasDraft, item.id, Number(target.value), item.rows); canvasSelected = item.id; render(); return;
+    }
+    if (target.id === 'canvas-height' && canvasEditing && canvasDraft) {
+      const item = canvasSelectedItem(canvasDraft); if (!item) return;
+      canvasDraft = resizeCanvasModule(canvasDraft, item.id, item.columns, Number(target.value)); canvasSelected = item.id; render(); return;
+    }
+    if (target.id === 'canvas-visible' && canvasEditing && canvasDraft) {
+      canvasDraft = setCanvasModuleVisible(canvasDraft, canvasSelected, target.checked); render(); return;
+    }
     if (target.dataset.pref) { await setPreference(target.dataset.pref as keyof Settings, target.type === 'checkbox' ? target.checked : target.type === 'number' ? Number(target.value) : target.dataset.pref === 'selectedGifId' ? target.value || null : target.value); return; }
     if (target.dataset.shared) {
       if (!sharedReady) throw new Error(t('联动配置尚未读取','Shared preferences have not loaded'));
@@ -880,6 +1098,66 @@ root.addEventListener('focusout', event => {
     if (mediaContentDirty) updateMediaPanel();
   }, 0);
 });
+function beginCanvasPointer(event: PointerEvent, id: CanvasModuleId, resizing: boolean): void {
+  if (!canvasEditing || !canvasDraft || event.button !== 0) return;
+  const item = canvasDraft.items.find(candidate => candidate.id === id);
+  const card = (event.target as HTMLElement).closest<HTMLElement>('.canvas-module');
+  const grid = card?.closest<HTMLElement>('.canvas-grid');
+  if (!item || !card || !grid) return;
+  event.preventDefault();
+  const computed = getComputedStyle(grid);
+  const columnGap = Number.parseFloat(computed.columnGap) || 8;
+  const rowGap = Number.parseFloat(computed.rowGap) || columnGap;
+  const rowHeight = Number.parseFloat(computed.gridAutoRows) || 58;
+  const cellWidth = Math.max(1, (grid.clientWidth - columnGap * 11) / 12);
+  const handle = event.target as HTMLElement;
+  const startX = event.clientX, startY = event.clientY;
+  const startColumn = item.column, startRow = item.row, startColumns = item.columns, startRows = item.rows;
+  let column = startColumn, row = startRow, columns = startColumns, rows = startRows, moved = false;
+  handle.setPointerCapture(event.pointerId);
+  const move = (moveEvent: PointerEvent): void => {
+    const deltaX = moveEvent.clientX - startX, deltaY = moveEvent.clientY - startY;
+    if (!resizing) {
+      column = Math.min(Math.max(startColumn + Math.round(deltaX / (cellWidth + columnGap)), 0), 12 - startColumns);
+      row = Math.min(Math.max(startRow + Math.round(deltaY / (rowHeight + rowGap)), 0), 64 - startRows);
+      card.style.gridColumn = `${column + 1} / span ${startColumns}`;
+      card.style.gridRow = `${row + 1} / span ${startRows}`;
+      moved = moved || column !== startColumn || row !== startRow;
+    } else {
+      const targetColumns = (startColumns * cellWidth + (startColumns - 1) * columnGap + deltaX + columnGap) / (cellWidth + columnGap);
+      const targetRows = (startRows * rowHeight + (startRows - 1) * rowGap + deltaY + rowGap) / (rowHeight + rowGap);
+      const availableColumns = [...canvasAllowedColumns];
+      const minimumRows = canvasMinimumRows[id];
+      columns = availableColumns.reduce((best, value) => Math.abs(value - targetColumns) < Math.abs(best - targetColumns) ? value : best, availableColumns[0]);
+      columns = Math.min(columns, 12 - startColumn);
+      rows = canvasAllowedRows.filter(value => value >= minimumRows).reduce((best, value) => Math.abs(value - targetRows) < Math.abs(best - targetRows) ? value : best, minimumRows);
+      rows = Math.min(rows, 64 - startRow);
+      card.style.gridColumn = `${startColumn + 1} / span ${columns}`;
+      card.style.gridRow = `${startRow + 1} / span ${rows}`;
+      moved = moved || columns !== startColumns || rows !== startRows;
+    }
+    moveEvent.preventDefault();
+  };
+  const end = (): void => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', end);
+    handle.removeEventListener('pointercancel', end);
+    if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+    if (!moved || !canvasDraft) return;
+    canvasDraft = resizing ? resizeCanvasModule(canvasDraft, id, columns, rows) : moveCanvasModule(canvasDraft, id, column, row);
+    canvasSelected = id; render();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+root.addEventListener('pointerdown', event => {
+  if (!canvasEditing) return;
+  const drag = (event.target as HTMLElement).closest<HTMLElement>('[data-canvas-drag]');
+  if (drag?.dataset.canvasDrag) { event.stopPropagation(); beginCanvasPointer(event, drag.dataset.canvasDrag as CanvasModuleId, false); return; }
+  const resize = (event.target as HTMLElement).closest<HTMLElement>('[data-canvas-resize]');
+  if (resize?.dataset.canvasResize) { event.stopPropagation(); beginCanvasPointer(event, resize.dataset.canvasResize as CanvasModuleId, true); return; }
+}, true);
 root.addEventListener('pointerdown', event => { panelActionAt = Date.now(); collapsePolicy.reset(); if ((event.target as HTMLElement).id === 'media-seek') seeking = true; });
 root.addEventListener('pointerup', () => { seeking = false; });
 root.addEventListener('pointercancel', () => { seeking = false; });

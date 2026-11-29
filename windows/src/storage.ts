@@ -1,4 +1,5 @@
 import { emptyStore, validMediaSourceId, type Store } from './domain';
+import { canvasLayoutError, canvasProfilesError, legacyCanvasLayout } from './canvas';
 import { parsePreferences } from './preferences';
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -41,6 +42,15 @@ function parseStoreContent(content: string | null, allowOversize = false): Store
   if (!bounded(v.remindedEvents, 5000) || !v.remindedEvents.every(item => text(item) && !!item && item.length <= 8192)) throw new Error('提醒记录已损坏，已阻止覆盖原件');
   if (v.notifiedDeadlines === undefined) v.notifiedDeadlines = [];
   if (!bounded(v.notifiedDeadlines, 5000) || !v.notifiedDeadlines.every(item => text(item) && !!item && item.length <= 512)) throw new Error('任务截止提醒记录已损坏，已阻止覆盖原件');
+  const preferences = v.settings as Record<string, unknown>;
+  if (v.panelLayout === undefined) v.panelLayout = legacyCanvasLayout(
+    Array.isArray(preferences.enabledWidgets) ? preferences.enabledWidgets as string[] : [],
+    preferences.showHistory !== false);
+  const layoutError = canvasLayoutError(v.panelLayout);
+  if (layoutError) throw new Error(`画布布局已损坏：${layoutError}`);
+  if (v.panelLayoutProfiles === undefined) v.panelLayoutProfiles = [];
+  const profilesError = canvasProfilesError(v.panelLayoutProfiles);
+  if (profilesError) throw new Error(`布局方案库已损坏：${profilesError}`);
   return v as unknown as Store;
 }
 export type SaveState = { kind: 'saved' | 'saving' | 'error' | 'blocked'; message: string };

@@ -1,3 +1,5 @@
+import { defaultCanvasLayout, type CanvasLayout, type CanvasProfile } from './canvas';
+import { defaultPreferences, type Preferences } from './preferences';
 export interface FileInfo { path: string; name: string; isDirectory: boolean }
 export interface ShelfFile extends FileInfo { id: string; addedAt: string }
 export interface Note { id: string; title: string; content: string; createdAt: string; updatedAt: string }
@@ -13,9 +15,11 @@ export const validMediaSourceId = (value: unknown): value is string => typeof va
 export interface Store {
   version: 1; notes: Note[]; files: ShelfFile[]; calendars: CalendarSource[];
   activeSession: FlowSession | null; history: FlowSession[]; settings: Settings; remindedEvents: string[]; notifiedDeadlines: string[];
+  panelLayout: CanvasLayout; panelLayoutProfiles: CanvasProfile[];
 }
 export const emptyStore = (): Store => ({
   version: 1, notes: [], files: [], calendars: [], activeSession: null, history: [], remindedEvents: [], notifiedDeadlines: [],
+  panelLayout: defaultCanvasLayout(), panelLayoutProfiles: [],
   settings: { ...structuredClone(defaultPreferences), followPointer: true, hideInFullscreen: true, lyricsEnabled: true, preferredMediaSourceId: null },
 });
 export function newNote(title = '', content = '', now = new Date().toISOString()): Note {
@@ -103,4 +107,3 @@ export function deleteNote(store: Store, id: string): Note | null {
 export function undoDeleteNote(store: Store, note: Note): void {
   if (!store.notes.some(n => n.id === note.id)) store.notes.push(structuredClone(note));
 }
-import { defaultPreferences, type Preferences } from './preferences';

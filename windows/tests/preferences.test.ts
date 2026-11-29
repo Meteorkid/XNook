@@ -4,6 +4,7 @@ import { CollapsePolicy, defaultPreferences, effectiveAppearance, jellyScale, ma
 import { emptyStore } from '../src/domain';
 import { parseStore } from '../src/storage';
 import { settingsView } from '../src/settings-view';
+import { canvasLayoutError } from '../src/canvas';
 
 const idle: InteractionState = { editing: false, composing: false, selection: false, menu: false, dragging: false, fileDrop: false };
 
@@ -19,6 +20,27 @@ test('旧存储在内存补齐偏好，不改正文或独立默认数组', () =>
   restored.settings.enabledWidgets.pop();
   assert.equal(parseStore(raw).settings.enabledWidgets.length, 4);
   assert.equal(defaultPreferences.enabledWidgets.length, 4);
+});
+
+test('旧存储补齐 12 列画布并按已启用组件迁移', () => {
+  const legacy = structuredClone(emptyStore()) as unknown as Record<string, unknown>;
+  delete legacy.panelLayout;
+  delete legacy.panelLayoutProfiles;
+  const settings = legacy.settings as Record<string, unknown>;
+  settings.enabledWidgets = ['media', 'notes'];
+  const restored = parseStore(JSON.stringify(legacy));
+  assert.equal(canvasLayoutError(restored.panelLayout), null);
+  assert.deepEqual(restored.panelLayoutProfiles, []);
+  assert.deepEqual(restored.panelLayout.items.filter(item => item.isVisible).map(item => item.id).sort(), ['currentTask', 'media', 'notes', 'recentTasks']);
+});
+
+test('损坏的画布布局或方案库阻止覆盖原件', () => {
+  const broken = structuredClone(emptyStore());
+  broken.panelLayout.items[0].column = 99;
+  assert.throws(() => parseStore(JSON.stringify(broken)), /画布布局已损坏/);
+  const badProfiles = structuredClone(emptyStore()) as unknown as Record<string, unknown>;
+  badProfiles.panelLayoutProfiles = [{ id: 'a', name: 'A', configuration: emptyStore().panelLayout }, { id: 'a', name: 'B', configuration: emptyStore().panelLayout }];
+  assert.throws(() => parseStore(JSON.stringify(badProfiles)), /布局方案库已损坏/);
 });
 
 test('偏好拒绝无穷数、越界、分数整数、错误枚举和畸形时间', () => {

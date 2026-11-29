@@ -1,4 +1,5 @@
 pub mod files;
+pub mod canvas;
 pub mod preferences;
 pub mod gifs;
 pub mod platform;

@@ -180,12 +180,11 @@ fn evict_cache(directory: &Path) {
     let mut size: u64 = entries.iter().map(|entry|entry.1).sum(); let mut count = entries.len();
     if size <= CACHE_BYTES && count <= 150 { return; }
     entries.sort_by_key(|entry|entry.2);
-    for (path, bytes, _) in entries { if size <= CACHE_BYTES * 8 / 10 && count <= 120 { break; } if std::fs::remove_file(path).is_ok() { size=size.saturating_sub(bytes); count-=1; } }
+    for (path, bytes, _) in entries { if size <= CACHE_BYTES * 8 / 10 && count <= 120 { break; } else if std::fs::remove_file(path).is_ok() { size=size.saturating_sub(bytes); count-=1; } }
 }
 fn now_seconds() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn validate_query(title: &str, artist: &str, album: &str, duration: Option<f64>) -> Result<(), String> {
-    if title.trim().is_empty() { return Err("歌曲标题为空，无法查找歌词".into()); }
-    if [title, artist, album].iter().any(|text| text.len() > 2048 || text.contains('\0')) { return Err("曲目信息过长或无效".into()); }
+    if title.trim().is_empty() { return Err("歌曲标题为空，无法查找歌词".into()); } else if [title, artist, album].iter().any(|text| text.len() > 2048 || text.contains('\0')) { return Err("曲目信息过长或无效".into()); }
     if duration.is_some_and(|value| !value.is_finite() || value < 0.0 || value > 604800.0) { return Err("歌曲时长无效".into()); }
     Ok(())
 }

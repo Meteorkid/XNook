@@ -148,6 +148,9 @@ async fn check_updates(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 async fn open_update_page(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<(),String> { owner(&window)?; let url=state.updates.latest_url()?.ok_or("尚无已验证的 Windows 更新页面，请先检查更新")?; tauri::async_runtime::spawn_blocking(move ||platform::open_update_url(&url)).await.map_err(|error|error.to_string())? }
 
 #[tauri::command]
+fn hotkey_status() -> crate::hotkey::HotkeyStatus { crate::hotkey::status() }
+
+#[tauri::command]
 async fn island_get_preferences(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<IntegrationPreferences,String> {
     owner(&window)?; let Some(link)=state.link.clone() else { return Ok(IntegrationPreferences::default()); };
     tauri::async_runtime::spawn_blocking(move ||link.preferences()).await.map_err(|error|error.to_string())?
@@ -392,7 +395,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![read_store, write_store, resize_island, configure_window, focus_input, drag_island,
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
-            lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login,
+            lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
             copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, open_media_player,
             check_updates, open_update_page, island_get_preferences, island_set_preferences, take_tray_actions])
         .on_window_event(|window, event| {

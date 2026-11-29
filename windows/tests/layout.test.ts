@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutPresets, moveWidget, moveWidgetBefore, normalizeLayout, presetWidgets, toggleWidget } from '../src/layout';
+import { deleteLayout, layoutPresets, moveWidget, moveWidgetBefore, normalizeLayout, presetWidgets, saveLayout, toggleWidget } from '../src/layout';
+import type { WidgetId } from '../src/preferences';
 
 test('normalizeLayout 过滤未知与重复项并保持顺序', () => {
   assert.deepEqual(normalizeLayout(['notes', 'unknown', 'media', 'notes', 'files']), ['notes', 'media', 'files']);
@@ -32,4 +33,16 @@ test('预设只启用方案内组件且顺序固定', () => {
   }
   assert.deepEqual(presetWidgets('minimal'), ['media', 'notes']);
   assert.deepEqual(presetWidgets('missing'), ['media', 'calendar', 'notes', 'files']);
+});
+
+test('saveLayout 新增、同名更新、去重与上限', () => {
+  const first = saveLayout([], '我的工作台', ['media', 'notes', 'notes'], 'layout-1');
+  assert.deepEqual(first, [{ id: 'layout-1', name: '我的工作台', widgets: ['media', 'notes'] }]);
+  const updated = saveLayout(first, '  我的工作台  ', ['calendar', 'notes'], 'layout-2');
+  assert.deepEqual(updated, [{ id: 'layout-1', name: '我的工作台', widgets: ['calendar', 'notes'] }]);
+  assert.throws(() => saveLayout(first, '   ', ['media'], 'layout-3'), /名称/);
+  assert.throws(() => saveLayout(first, '空布局', [], 'layout-3'), /至少/);
+  const full = Array.from({ length: 12 }, (_, index) => ({ id: `layout-${index}`, name: `方案 ${index}`, widgets: ['media'] as WidgetId[] }));
+  assert.throws(() => saveLayout(full, '第十三个', ['notes'], 'layout-13'), /最多/);
+  assert.deepEqual(deleteLayout(full, 'layout-3').map(item => item.id).includes('layout-3'), false);
 });

@@ -111,6 +111,14 @@ pub fn shutdown() {
     if let Ok(mut guard) = manager().lock() { stop(&mut guard); }
 }
 
+#[derive(serde::Serialize)]
+pub struct HotkeyStatus { accelerator: Option<String>, thread_id: u32, running: bool }
+
+pub fn status() -> HotkeyStatus {
+    let guard = manager().lock().unwrap_or_else(|error| error.into_inner());
+    HotkeyStatus { accelerator: guard.accelerator.clone(), thread_id: guard.thread_id, running: guard.thread.is_some() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_accelerator;

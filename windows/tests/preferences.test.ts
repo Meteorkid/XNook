@@ -27,6 +27,8 @@ test('偏好拒绝无穷数、越界、分数整数、错误枚举和畸形时�
     ['reminderLeadMinutes',1441],['appearance','blue'],['language','fr'],
     ['jellyIntensity','maximum'],['hoverExpand','true'],['quietHoursStart','24:00'],['quietHoursEnd','7:00'],
     ['enabledWidgets',['media','media']],['enabledWidgets',['flow']],['selectedGifId','../\0test'],
+    ['savedLayouts',[{id:'A',name:'x',widgets:['media']}]],['savedLayouts',[{id:'a',name:'x',widgets:[]}]],
+    ['savedLayouts',[{id:'a',name:'x',widgets:['media']},{id:'a',name:'y',widgets:['notes']}]],
   ] as [string, unknown][]) assert.throws(() => parsePreferences({[key]:value}), /无效/);
   assert.deepEqual(parsePreferences({ enabledWidgets: [], quietHoursStart:'00:00', quietHoursEnd:'23:59', idleCollapseMs:0 }).enabledWidgets, []);
 });

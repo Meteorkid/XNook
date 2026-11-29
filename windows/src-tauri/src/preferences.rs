@@ -29,6 +29,21 @@ pub fn validate(settings: &Value) -> Result<(), String> {
         let mut seen = std::collections::HashSet::new();
         if widgets.len() > 4 || !widgets.iter().all(|value| value.as_str().is_some_and(|name| ["media","calendar","notes","files"].contains(&name) && seen.insert(name))) { return Err("工具列表含未知或重复工具".into()); }
     }
+    if let Some(layouts) = object.get("savedLayouts") {
+        let layouts = layouts.as_array().ok_or("布局方案必须是数组")?;
+        let mut ids = std::collections::HashSet::new();
+        if layouts.len() > 12 { return Err("布局方案最多 12 个".into()); }
+        for layout in layouts {
+            let layout = layout.as_object().ok_or("布局方案必须是对象")?;
+            let id = layout.get("id").and_then(Value::as_str).ok_or("布局方案缺少 id")?;
+            if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || !ids.insert(id) { return Err("布局方案 id 无效或重复".into()); }
+            let name = layout.get("name").and_then(Value::as_str).ok_or("布局方案缺少名称")?;
+            if name.trim().is_empty() || name.chars().count() > 24 || name.contains('\0') { return Err("布局方案名称无效".into()); }
+            let widgets = layout.get("widgets").and_then(Value::as_array).ok_or("布局方案缺少工具列表")?;
+            let mut seen = std::collections::HashSet::new();
+            if widgets.is_empty() || widgets.len() > 4 || !widgets.iter().all(|value| value.as_str().is_some_and(|tag| ["media","calendar","notes","files"].contains(&tag) && seen.insert(tag))) { return Err("布局方案含未知或重复工具".into()); }
+        }
+    }
     Ok(())
 }
 

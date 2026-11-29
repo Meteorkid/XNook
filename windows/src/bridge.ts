@@ -67,6 +67,8 @@ export const bridge = {
   openCalendar: (path?: string): Promise<void> => native ? invoke('open_calendar', { path }) : Promise.resolve(requireNative()),
   reminder: (sound: Settings['reminderSound']): Promise<void> => native ? invoke('play_reminder_sound', { sound }) : Promise.resolve(requireNative()),
   updates: (force: boolean): Promise<UpdateStatus> => native ? invoke('check_updates', { force }) : Promise.resolve(requireNative()),
+  hotkeyStatus: (): Promise<{ accelerator: string | null; threadId: number; running: boolean }> => native
+    ? invoke('hotkey_status') : Promise.resolve({ accelerator: null, threadId: 0, running: false }),
   openUpdate: (): Promise<void> => native ? invoke('open_update_page') : Promise.resolve(requireNative()),
   getIslandPreferences: (): Promise<IslandPreferences> => native ? invoke('island_get_preferences') : Promise.resolve({ swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }),
   setIslandPreferences: (preferences: IslandPreferences): Promise<IslandPreferences> => native ? invoke('island_set_preferences', { preferences }) : Promise.resolve(preferences),

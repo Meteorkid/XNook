@@ -52,7 +52,7 @@ pub mod win {
     fn read_registry(root: HKEY, key: &str, name: &str, flags: u32) -> Result<Option<Vec<u8>>, String> {
         let key = wide(key); let name = wide(name); let mut size = 0;
         let code = unsafe { RegGetValueW(root,key.as_ptr(),name.as_ptr(),flags,std::ptr::null_mut(),std::ptr::null_mut(),&mut size) };
-        if code == ERROR_FILE_NOT_FOUND { return Ok(None); } if code != ERROR_SUCCESS { return Err(fail(code)); }
+        if code == ERROR_FILE_NOT_FOUND { return Ok(None); } else if code != ERROR_SUCCESS { return Err(fail(code)); }
         if size > 65536 { return Err("注册表数据超出上限".into()); }
         let mut bytes = vec![0; size as usize];
         let code = unsafe { RegGetValueW(root,key.as_ptr(),name.as_ptr(),flags,std::ptr::null_mut(),bytes.as_mut_ptr().cast(),&mut size) };
@@ -61,7 +61,7 @@ pub mod win {
     fn read_text(root: HKEY, key: &str, name: &str) -> Result<Option<String>, String> {
         read_registry(root,key,name,RRF_RT_REG_SZ)?.map(|bytes| {
             if bytes.len() % 2 != 0 { return Err("注册表字符串损坏".into()); }
-            let units: Vec<_> = bytes.chunks_exact(2).map(|pair|u16::from_le_bytes([pair[0],pair[1]])).take_while(|unit|*unit != 0).collect();
+            let units: Vec<_> = bytes.as_chunks::<2>().0.iter().map(|pair|u16::from_le_bytes(*pair)).take_while(|unit|*unit != 0).collect();
             String::from_utf16(&units).map_err(|_| "注册表字符串编码无效".into())
         }).transpose()
     }
@@ -88,6 +88,8 @@ pub mod win {
         if code != ERROR_SUCCESS && !(code == ERROR_FILE_NOT_FOUND && !enabled) { return Err(fail(code)); }
         let actual = get_login()?; if actual != enabled { return Err("Windows 登录项状态未按请求生效".into()); } Ok(actual)
     }
+    /// HWND 是不透明系统句柄，仅传给 Win32，不在 Rust 侧解引用。
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn copy_files(hwnd: HWND, paths: &[String]) -> Result<(), String> {
         let bytes = file_drop_bytes(paths)?;
         unsafe {
@@ -136,7 +138,7 @@ pub mod win {
         let mut search = Search { source, windows: Vec::new() };
         unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM); }
         let window = search.windows.first().copied().ok_or("未找到与当前媒体来源一致的可见播放器窗口；请从任务栏打开")?;
-        unsafe { if IsIconic(window) != 0 { ShowWindow(window,SW_RESTORE); } if SetForegroundWindow(window) == 0 { return Err("Windows 未允许激活播放器，请从任务栏打开".into()); } }
+        unsafe { match IsIconic(window) { 0 => (), _ => { ShowWindow(window,SW_RESTORE); } } if SetForegroundWindow(window) == 0 { return Err("Windows 未允许激活播放器，请从任务栏打开".into()); } }
         Ok(())
     }
 }

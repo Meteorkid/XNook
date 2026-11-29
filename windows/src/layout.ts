@@ -1,4 +1,4 @@
-import { widgetIds, type WidgetId } from './preferences';
+import { widgetIds, type SavedLayout, type WidgetId } from './preferences';
 
 export interface LayoutPreset { id: string; label: string; labelEn: string; widgets: WidgetId[] }
 
@@ -47,3 +47,20 @@ export function toggleWidget(order: readonly WidgetId[], id: WidgetId): WidgetId
 export function presetWidgets(presetId: string): WidgetId[] {
   return layoutPresets.find(preset => preset.id === presetId)?.widgets ?? [...widgetIds];
 }
+
+/** 保存当前可见组件为命名方案；同名方案原地更新，最多保留 12 个。 */
+export function saveLayout(existing: readonly SavedLayout[], name: string, widgets: readonly WidgetId[], id: string): SavedLayout[] {
+  const clean = normalizeLayout(widgets);
+  if (!clean.length) throw new Error('布局至少需要一个组件');
+  const trimmed = name.trim().slice(0, 24);
+  if (!trimmed) throw new Error('方案名称不能为空');
+  const index = existing.findIndex(layout => layout.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase());
+  if (index < 0 && existing.length >= 12) throw new Error('最多保存 12 个布局方案');
+  const layout: SavedLayout = { id: index >= 0 ? existing[index].id : id, name: trimmed, widgets: clean };
+  const next = [...existing];
+  if (index >= 0) next[index] = layout; else next.push(layout);
+  return next;
+}
+
+export const deleteLayout = (existing: readonly SavedLayout[], id: string): SavedLayout[] =>
+  existing.filter(layout => layout.id !== id);

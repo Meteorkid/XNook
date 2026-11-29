@@ -11,7 +11,7 @@ import { panelShortcut } from './keyboard';
 import { ExitGate } from './exit';
 import { MediaSelection, type MediaAction } from './media-selection';
 import { CollapsePolicy, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, widgetIds, windowSize, type WidgetId } from './preferences';
-import { moveWidget, presetWidgets, toggleWidget } from './layout';
+import { deleteLayout, moveWidget, presetWidgets, saveLayout, toggleWidget } from './layout';
 import { html, language, locale, setLanguage, t } from './i18n';
 import { settingsView } from './settings-view';
 import { planReminders, RefreshScheduler } from './calendar-services';
@@ -74,6 +74,7 @@ let peer: PeerStatus = { installed: false, running: false, compatible: false, de
 let media = emptyMedia(), lyrics: Lyrics | null = null, lyricStatus = '', mediaKey = '';
 let mediaContentDirty = false, mediaSelectorDirty = false, seeking = false;
 let recordingShortcut = false;
+let hotkeyListenerReady = false, hotkeyEventCount = 0, hotkeyListenerError = '';
 let saveTimer: ReturnType<typeof setTimeout> | undefined, composing = false, mounted = false;
 let gifs: GifInfo[] = [], gifData = '', gifStill = '', gifGeneration = 0;
 let sharedPreferences: IslandPreferences = { swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }, sharedReady = false;
@@ -158,8 +159,24 @@ function shortcutKeyLabel(key: string): string | null {
   if (/^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return key;
   return null;
 }
-function beginShortcutRecording(): void {
-  recordingShortcut = true;
+async function copyText(text: string): Promise<void> {
+  try { await navigator.clipboard.writeText(text); return; }
+  catch {
+    const area = document.createElement('textarea');
+    area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.append(area); area.select();
+    const copied = document.execCommand('copy'); area.remove();
+    if (!copied) throw new Error(t('无法写入剪贴板','Could not write to the clipboard'));
+  }
+}
+function closeLayoutSaveRow(): void {
+  const row = document.querySelector<HTMLElement>('[data-layout-save-row]');
+  if (!row) return;
+  row.hidden = true;
+  const input = row.querySelector<HTMLInputElement>('input');
+  if (input) input.value = '';
+}
+function beginShortcutRecording(): void {  recordingShortcut = true;
   const value = document.querySelector<HTMLElement>('#shortcut-value');
   if (value) { value.textContent = t('按下组合键…','Press a combination…'); value.classList.add('recording'); }
   document.querySelector('[data-action="shortcut-record"]')?.classList.add('recording');
@@ -521,8 +538,50 @@ async function action(name: string, element: HTMLElement): Promise<void> {
   }
   if (name === 'layout-preset') { await setPreference('enabledWidgets', presetWidgets(element.dataset.id || '')); return; }
   if (name === 'layout-reset') { await setPreference('enabledWidgets', presetWidgets('balanced')); return; }
+  if (name === 'layout-save') {
+    const row = document.querySelector<HTMLElement>('[data-layout-save-row]');
+    if (row) { row.hidden = false; const input = row.querySelector<HTMLInputElement>('input'); input?.focus(); input?.select(); }
+    return;
+  }
+  if (name === 'layout-save-cancel') { closeLayoutSaveRow(); return; }
+  if (name === 'layout-save-confirm') {
+    const input = document.querySelector<HTMLInputElement>('#layout-name');
+    if (!input) return;
+    const layouts = saveLayout(store().settings.savedLayouts || [], input.value, store().settings.enabledWidgets, `layout-${Date.now().toString(36)}`);
+    await setPreference('savedLayouts', layouts);
+    closeLayoutSaveRow();
+    toast(t('布局方案已保存','Layout saved'));
+    return;
+  }
+  if (name === 'layout-apply-saved') {
+    const layout = (store().settings.savedLayouts || []).find(item => item.id === element.dataset.id);
+    if (layout) await setPreference('enabledWidgets', layout.widgets);
+    return;
+  }
+  if (name === 'layout-delete-saved') {
+    const layout = (store().settings.savedLayouts || []).find(item => item.id === element.dataset.id);
+    if (layout) {
+      await setPreference('savedLayouts', deleteLayout(store().settings.savedLayouts || [], layout.id));
+      toast(`${t('已删除布局方案','Layout deleted')} · ${layout.name}`);
+    }
+    return;
+  }
   if (name === 'shortcut-record') { beginShortcutRecording(); return; }
-  if (name === 'shortcut-clear') { endShortcutRecording(); await setPreference('globalShortcut', null); return; }  if (name === 'updates-open') { await bridge.openUpdate(); return; }
+  if (name === 'diagnostics-copy') {
+    const settings = store().settings;
+    const diagnostics = {
+      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.0', userAgent: navigator.userAgent,
+      viewport: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, appearance: settings.appearance, language: settings.language,
+      panel: `${settings.panelWidth}x${settings.panelHeight}`, island: `${settings.islandWidth}x${settings.islandHeight}`,
+      widgets: settings.enabledWidgets, savedLayouts: settings.savedLayouts?.length || 0, globalShortcut: settings.globalShortcut,
+      hotkey: await bridge.hotkeyStatus(), hotkeyListener: { ready: hotkeyListenerReady, events: hotkeyEventCount, error: hotkeyListenerError }, storageBlocked: storage.blocked, native,
+    };
+    await copyText(JSON.stringify(diagnostics, null, 2));
+    toast(t('诊断信息已复制','Diagnostics copied'));
+    return;
+  }
+  if (name === 'shortcut-clear') { endShortcutRecording(); await setPreference('globalShortcut', null); return; }
+  if (name === 'updates-open') { await bridge.openUpdate(); return; }
   if (name === 'calendar-default') { await bridge.openCalendar(); return; }
   if (name === 'calendar-open') { const source = store().calendars.find(c => c.id === element.dataset.id); if (source) await bridge.openCalendar(source.path); return; }
   if (name === 'reminder-test') { await bridge.reminder(store().settings.reminderSound); return; }
@@ -680,7 +739,26 @@ function updateEditor(target: HTMLInputElement | HTMLTextAreaElement): void {
   const length = document.querySelector('#note-length'); if (length) length.textContent = `${note.content.length}${t(' 字', ' characters')}`;
   const list = document.querySelector('#note-list'); if (list) list.innerHTML = renderNoteList(searchNotes(store().notes, search));
 }
-root.addEventListener('input', event => { panelActionAt = Date.now(); collapsePolicy.reset(); updateEditor(event.target as HTMLInputElement); });
+root.addEventListener('input', event => {
+  panelActionAt = Date.now(); collapsePolicy.reset(); updateEditor(event.target as HTMLInputElement);
+  const target = event.target as HTMLInputElement;
+  if (target.id !== 'settings-search') return;
+  const query = target.value.trim().toLocaleLowerCase();
+  let hits = 0;
+  for (const section of root.querySelectorAll<HTMLElement>('.preference-section')) {
+    const match = !query || (section.textContent || '').toLocaleLowerCase().includes(query);
+    section.hidden = !match;
+    if (match && query) section.setAttribute('open', '');
+    if (match) hits++;
+  }
+  const empty = root.querySelector<HTMLElement>('[data-settings-empty]');
+  if (empty) empty.hidden = !query || hits > 0;
+});
+root.addEventListener('keydown', event => {
+  const target = event.target as HTMLElement;
+  if (target.id === 'layout-name' && event.key === 'Enter') { event.preventDefault(); void perform(() => action('layout-save-confirm', target)); }
+  if (target.id === 'layout-name' && event.key === 'Escape') { event.preventDefault(); closeLayoutSaveRow(); }
+});
 root.addEventListener('pointerenter', () => {
   pointerInside = true; hoverEnteredAt = Date.now(); collapsePolicy.reset();
   if (!expanded && !reduceMotion() && store().settings.jellyIntensity !== 'off') { root.classList.remove('jelly'); requestAnimationFrame(() => root.classList.add('jelly')); }
@@ -966,7 +1044,7 @@ function setPreference(key: keyof Settings, value: unknown): Promise<void> {
     if (key === 'autoCheckUpdates' && next.autoCheckUpdates) { nextAutomaticUpdate = 0; void maybeCheckUpdates(); }
     await persist(); await resizeWindow();
     if (key === 'enabledWidgets' && widgetIds.includes(view as WidgetId) && !next.enabledWidgets.includes(view as WidgetId)) view = 'overview';
-    if (key === 'language' || key === 'appearance' || key === 'enabledWidgets' || key === 'globalShortcut') render();
+    if (key === 'language' || key === 'appearance' || key === 'enabledWidgets' || key === 'globalShortcut' || key === 'savedLayouts') render();
     else updateClock();
   });
   preferenceQueue = attempt.catch(() => {});
@@ -1180,12 +1258,20 @@ async function init(): Promise<void> {
   await Promise.all([refreshPeer(), refreshSharedPreferences(), refreshGifs(), perform(pollMedia)]);
   if (loginError) toast(`${t('无法读取登录项：','Could not read launch-at-login state: ')}${String(loginError)}`);
   if (native) {
-    void listen<string>('global-hotkey', () => {
-      void perform(async () => {
-        if (exitGate.pending) return;
-        if (expanded) await transitionPanel(false); else await transitionPanel(true);
+    try {
+      await listen<string>('global-hotkey', () => {
+        hotkeyEventCount++;
+        if (recordingShortcut) return;
+        void perform(async () => {
+          if (exitGate.pending) return;
+          if (expanded) await transitionPanel(false); else await transitionPanel(true);
+        });
       });
-    });
+      hotkeyListenerReady = true;
+    } catch (error) {
+      hotkeyListenerError = String(error);
+      toast(t('全局快捷键监听注册失败：','Could not register the global shortcut listener: ') + hotkeyListenerError);
+    }
     void maybeCheckUpdates();
     void serviceCalendars();
   }

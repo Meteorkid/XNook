@@ -1,5 +1,6 @@
 export const widgetIds = ['media', 'calendar', 'notes', 'files'] as const;
 export type WidgetId = typeof widgetIds[number];
+export interface SavedLayout { id: string; name: string; widgets: WidgetId[]; }
 export interface Preferences {
   appearance: 'dark' | 'light' | 'system'; language: 'auto' | 'zh' | 'en';
   panelWidth: number; panelHeight: number; islandWidth: number; islandHeight: number; lyricsIslandWidth: number; lyricsIslandHeight: number;
@@ -10,7 +11,7 @@ export interface Preferences {
   reminderEnabled: boolean; reminderLeadMinutes: number; reminderSound: 'default' | 'asterisk' | 'exclamation';
   quietHoursEnabled: boolean; quietHoursStart: string; quietHoursEnd: string; autoRefreshCalendars: boolean;
   autoCheckUpdates: boolean; launchAtLogin: boolean; visibleOnAllDesktops: boolean;
-  globalShortcut: string | null;
+  globalShortcut: string | null; savedLayouts: SavedLayout[];
 }
 export const defaultPreferences: Preferences = {
   appearance: 'dark', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
@@ -18,7 +19,7 @@ export const defaultPreferences: Preferences = {
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
   reminderEnabled: false, reminderLeadMinutes: 5, reminderSound: 'default', quietHoursEnabled: false, quietHoursStart: '22:00', quietHoursEnd: '07:00',
-  autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false, globalShortcut: null,
+  autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false, globalShortcut: null, savedLayouts: [],
 };
 const ranges: Partial<Record<keyof Preferences, [number, number, boolean?]>> = {
   panelWidth: [160, 1200], panelHeight: [160, 1000], islandWidth: [40, 600], islandHeight: [8, 120],
@@ -41,11 +42,26 @@ export function parsePreferences(source: Record<string, unknown>): Preferences {
     else if (key === 'globalShortcut') valid = value === null || typeof value === 'string' && value.length <= 64
       && /^(?:(?:Ctrl|Alt|Shift|Win)\+){1,4}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space)$/.test(value)
       && (value.includes('Ctrl') || value.includes('Alt') || value.includes('Win'));
+    else if (key === 'savedLayouts') valid = validSavedLayouts(value);
     else valid = typeof value === 'boolean';
     if (!valid) throw new Error(`设置 ${key} 无效，已阻止覆盖原件`);
     (result as unknown as Record<string, unknown>)[key] = structuredClone(value);
   }
   return result;
+}
+function validSavedLayouts(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 12) return false;
+  const ids = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return false;
+    const { id, name, widgets } = item as Partial<SavedLayout>;
+    if (typeof id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(id) || ids.has(id)) return false;
+    if (typeof name !== 'string' || !name.trim() || name.length > 24 || name.includes('\0')) return false;
+    if (!Array.isArray(widgets) || !widgets.length || widgets.length > 4) return false;
+    if (new Set(widgets).size !== widgets.length || !widgets.every(widget => widgetIds.includes(widget))) return false;
+    ids.add(id);
+  }
+  return true;
 }
 export function windowSize(settings: Preferences, expanded: boolean, ticker: boolean): { width: number; height: number } {
   return expanded ? { width: settings.panelWidth, height: settings.panelHeight }

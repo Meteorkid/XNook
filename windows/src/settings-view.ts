@@ -2,7 +2,7 @@ import type { Settings } from './domain';
 import type { GifInfo, IslandPreferences, UpdateStatus } from './bridge';
 import { t } from './i18n';
 import { layoutPresets } from './layout';
-import { widgetIds, type WidgetId } from './preferences';
+import { widgetIds, type SavedLayout, type WidgetId } from './preferences';
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
 export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null): string {
   const disabled = blocked ? ' disabled' : '';
@@ -15,7 +15,7 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
   const widgetName = (id: WidgetId): string => ({
     media: t('音乐','Music'), calendar: t('日历','Calendar'), notes: t('笔记','Notes'), files: t('文件架','Files'),
   })[id];
-  const layoutEditor = (enabled: WidgetId[]): string => {
+  const layoutEditor = (enabled: WidgetId[], saved: SavedLayout[]): string => {
     const order = [...enabled, ...widgetIds.filter(id => !enabled.includes(id))];
     const rows = order.map(id => {
       const visible = enabled.includes(id), index = enabled.indexOf(id);
@@ -31,9 +31,12 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
       </div>`;
     }).join('');
     const presets = layoutPresets.map(p => `<button class="layout-preset${enabled.join('|') === p.widgets.join('|') ? ' is-active' : ''}" data-action="layout-preset" data-id="${p.id}" aria-pressed="${enabled.join('|') === p.widgets.join('|')}">${t(p.label, p.labelEn)}</button>`).join('');
-    return `<div class="layout-editor" data-layout-editor><div class="layout-list">${rows}</div><div class="layout-presets"><span>${t('布局方案','Layout presets')}</span>${presets}<button class="text-button" data-action="layout-reset">${t('恢复默认','Reset')}</button></div><p class="hint">${t('拖动左侧手柄调整顺序，顺序同时决定概览卡片排列。','Drag the grip to reorder; this order also drives the overview grid.')}</p></div>`;
+    const savedChips = saved.map(layout => `<span class="saved-layout${enabled.join('|') === layout.widgets.join('|') ? ' is-active' : ''}"><button data-action="layout-apply-saved" data-id="${escape(layout.id)}" title="${escape(layout.name)}">${escape(layout.name)}</button><button data-action="layout-delete-saved" data-id="${escape(layout.id)}" aria-label="${t('删除方案','Delete layout')}">×</button></span>`).join('');
+    return `<div class="layout-editor" data-layout-editor><div class="layout-list">${rows}</div><div class="layout-presets"><span>${t('布局方案','Layout presets')}</span>${presets}<button class="text-button" data-action="layout-reset">${t('恢复默认','Reset')}</button></div><div class="layout-library"><span>${t('我的方案','My layouts')}</span>${savedChips || `<span class="layout-empty">${t('尚未保存','None saved')}</span>`}<button class="text-button" data-action="layout-save">${t('保存当前布局…','Save current layout…')}</button></div><div class="layout-save-row" data-layout-save-row hidden><input id="layout-name" maxlength="24" placeholder="${t('方案名称','Layout name')}" aria-label="${t('方案名称','Layout name')}"><button class="subtle" data-action="layout-save-confirm">${t('保存','Save')}</button><button class="text-button" data-action="layout-save-cancel">${t('取消','Cancel')}</button></div><p class="hint">${t('拖动左侧手柄调整顺序，顺序同时决定概览卡片排列。','Drag the grip to reorder; this order also drives the overview grid.')}</p></div>`;
   };
   return `<div class="widget-header"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3z"/><circle cx="12" cy="12" r="3"/></svg><b>${t('设置')}</b><span class="grow"></span></div>`
+    + `<label class="settings-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input id="settings-search" type="search" autocomplete="off" placeholder="${t('搜索设置','Search settings')}" aria-label="${t('搜索设置','Search settings')}"></label>`
+    + `<p class="settings-empty" data-settings-empty hidden>${t('没有匹配的设置','No matching settings')}</p>`
     + section('外观与语言','Appearance and language', select('appearance','外观','Appearance',[['dark','深色','Dark'],['light','浅色','Light'],['system','跟随系统','System']])
       + select('language','语言','Language',[['auto','跟随系统','System'],['zh','中文','中文'],['en','English','English']])
       + check('reduceMotion','减少动态效果','Reduce motion') + select('jellyIntensity','果冻强度','Jelly intensity',[['off','关闭','Off'],['low','低','Low'],['medium','中','Medium'],['high','高','High']])
@@ -41,7 +44,7 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
     + section('窗口尺寸','Window dimensions', number('islandWidth','药丸宽度','Island width',40,600) + number('islandHeight','药丸高度','Island height',8,120)
       + number('lyricsIslandWidth','歌词药丸宽度','Ticker island width',60,800) + number('lyricsIslandHeight','歌词药丸高度','Ticker island height',10,160)
       + number('panelWidth','面板宽度','Panel width',160,1200) + number('panelHeight','面板最大高度','Maximum panel height',160,1000))
-    + section('面板布局','Panel layout', layoutEditor(settings.enabledWidgets as WidgetId[]))
+    + section('面板布局','Panel layout', layoutEditor(settings.enabledWidgets as WidgetId[], settings.savedLayouts || []))
     + section('全局快捷键','Global shortcut', `<div class="shortcut-row"><span class="shortcut-value${settings.globalShortcut ? '' : ' is-empty'}" id="shortcut-value">${settings.globalShortcut ? escape(settings.globalShortcut) : t('未设置','Not set')}</span><button class="subtle" data-action="shortcut-record">${t('录制','Record')}</button><button class="text-button" data-action="shortcut-clear" ${settings.globalShortcut ? '' : 'disabled'}>${t('清除','Clear')}</button></div><p class="hint">${t('任意应用中展开/收起面板；组合键必须包含 Ctrl、Alt 或 Win。','Toggle the panel from any app; the combination must include Ctrl, Alt or Win.')}</p>`)
     + section('面板与交互','Panel and interaction', check('showHistory','显示任务历史','Show focus history') + number('historyLimit','历史显示条数','History entries',1,20)
       + check('hoverExpand','悬停展开','Expand on hover') + check('scrollExpand','上下滑动展开与收起','Swipe down to expand, up to collapse')
@@ -66,6 +69,7 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
       + row('切换灵敏度','Swipe sensitivity',`<select data-shared="sensitivity" ${sharedReady ? '' : 'disabled'}>${[['low','低','Low'],['medium','中','Medium'],['high','高','High']].map(([v,z,e])=>`<option value="${v}" ${shared.sensitivity===v?'selected':''}>${t(z,e)}</option>`).join('')}</select>`)
       + row('启动显示','Show on startup',`<select data-shared="startupDisplay" ${sharedReady ? '' : 'disabled'}>${[['lastUsed','上次使用','Last used'],['xnook','XNook','XNook'],['xisland','XIsland','XIsland']].map(([v,z,e])=>`<option value="${v}" ${shared.startupDisplay===v?'selected':''}>${t(z,e)}</option>`).join('')}</select>`)
       + `<p class="hint" id="peer-detail"></p><div class="settings-actions">${button('switch','切换到 XIsland','Switch to XIsland')}</div>`)
+    + section('隐私与数据','Privacy and data', `<p class="hint">${t('不收集遥测。笔记、任务、文件引用、日历缓存与设置只保存在本机。歌词查询会把曲名、歌手、专辑和时长发送到 LRCLIB；更新检查只访问发布页，两者都可在上方的歌词与系统分区关闭。诊断信息仅在你点击复制时生成，不包含笔记正文或文件内容。','No telemetry. Notes, tasks, file references, calendar caches and settings stay on this device. Lyrics lookup sends title, artist, album and duration to LRCLIB; update checks only contact the release page; both can be disabled above. Diagnostics are generated only when you copy them and never include note bodies or file contents.')}</p>`)
     + section('数据与恢复','Data and recovery',`<p class="hint">${t('读取失败时会保护原件。恢复操作先备份，再创建空数据。','Read failures protect the original file. A reset backs it up before creating an empty store.')}</p><div class="settings-actions">${button('store-reload','重新读取','Read again')}${button('store-recover','备份并恢复为空数据','Back up and reset')}${backupPath ? button('store-backup','查看备份','Show backup',`title="${escape(backupPath)}"`) : ''}</div>`)
-    + `<div class="about"><b>XNook <span>0.3.2 · ${t('Windows 预览版')}</span></b><p>${t('音乐、日程、灵感和文件，安放在桌面的一角。')}</p></div>`;
+    + `<section class="about"><div class="about-head"><b>XNook</b><span>${escape(update?.currentVersion || '0.4.0')} · ${t('Windows 客户端','Windows client')}</span></div><p>${t('对齐 macOS 1.5.0 的音乐、日程、笔记、文件架与 NookFlow。源码可用，非商业许可。','A Windows client aligned with macOS 1.5.0: music, calendar, notes, files and NookFlow. Source-available, non-commercial license.')}</p><div class="settings-actions"><button class="subtle" data-action="diagnostics-copy">${t('复制诊断信息','Copy diagnostics')}</button></div></section>`;
 }

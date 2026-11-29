@@ -463,3 +463,42 @@ main{overflow-x:hidden}
 .media-source-status{text-align:right;margin-top:8px}
 .media-source-status{text-align:left;margin-top:0;margin-bottom:2px}
 
+
+/* ===== 面板布局编辑器 ===== */
+.layout-editor{display:flex;flex-direction:column;gap:10px;padding:10px 0 4px}
+.layout-list{display:flex;flex-direction:column;gap:4px}
+.layout-row{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 8px;border-radius:8px;background:rgba(255,255,255,.03)}
+.layout-row.is-hidden{opacity:.45}
+.layout-row.dragging{opacity:.95;background:rgba(100,210,255,.10);box-shadow:0 8px 24px rgba(0,0,0,.4);position:relative;z-index:2}
+.layout-grip{cursor:grab;color:var(--xn-text-3);font-size:14px;width:16px;text-align:center;user-select:none;touch-action:none}
+.layout-grip[data-disabled=true]{cursor:default;opacity:.3}
+.layout-grip:active{cursor:grabbing}
+.layout-index{width:14px;text-align:center;font-size:9px;color:var(--xn-text-3)}
+.layout-name{min-width:0;flex:1}
+.layout-name b{display:block;font-size:12px;font-weight:500;color:var(--xn-text)}
+.layout-name small{display:block;font-size:9px;color:var(--xn-text-3);margin-top:2px}
+.layout-actions{display:flex;align-items:center;gap:4px}
+.layout-arrow{width:24px;height:24px;border-radius:6px;font-size:12px;color:var(--xn-text-2);display:inline-flex;align-items:center;justify-content:center}
+.layout-arrow:hover:not(:disabled){background:rgba(255,255,255,.08)}
+.layout-arrow:disabled{opacity:.3;cursor:default}
+.layout-toggle{font-size:10px;padding:5px 9px;border-radius:6px;color:var(--xn-text-2);border:1px solid var(--xn-stroke);background:none}
+.layout-toggle:hover{background:rgba(255,255,255,.06)}
+.layout-toggle.on{color:var(--xn-accent);border-color:rgba(100,210,255,.35)}
+.layout-presets{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.layout-presets>span{font-size:10px;color:var(--xn-text-3);margin-right:2px}
+.layout-preset{font-size:10px;padding:5px 9px;border-radius:6px;background:rgba(255,255,255,.05);color:var(--xn-text-2)}
+.layout-preset:hover{background:rgba(255,255,255,.1)}
+[data-appearance=light] .layout-row{background:rgba(0,0,0,.03)}
+[data-appearance=light] .layout-row.dragging{background:rgba(0,122,255,.10);box-shadow:0 8px 24px rgba(0,0,0,.15)}
+[data-appearance=light] .layout-arrow:hover:not(:disabled),[data-appearance=light] .layout-toggle:hover{background:rgba(0,0,0,.06)}
+[data-appearance=light] .layout-preset{background:rgba(0,0,0,.05)}
+.layout-arrow svg{width:12px;height:12px}
+.layout-preset.is-active{color:var(--xn-accent);border:1px solid rgba(100,210,255,.35);background:rgba(100,210,255,.08)}
+.overview-grid{align-items:stretch}
+
+.shortcut-row{display:flex;align-items:center;gap:8px;padding:12px 0}
+.shortcut-value{flex:1;min-width:0;font-size:11px;font-family:ui-monospace,Consolas,monospace;color:var(--xn-text);background:rgba(255,255,255,.04);border:1px solid var(--xn-stroke);border-radius:7px;padding:8px 10px}
+.shortcut-value.is-empty{color:var(--xn-text-3);font-family:inherit}
+.shortcut-value.recording{color:var(--xn-accent);border-color:rgba(100,210,255,.4)}
+[data-appearance=light] .shortcut-value{background:rgba(0,0,0,.04)}
+

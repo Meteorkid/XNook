@@ -1,6 +1,8 @@
 import type { Settings } from './domain';
 import type { GifInfo, IslandPreferences, UpdateStatus } from './bridge';
 import { t } from './i18n';
+import { layoutPresets } from './layout';
+import { widgetIds, type WidgetId } from './preferences';
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
 export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null): string {
   const disabled = blocked ? ' disabled' : '';
@@ -10,6 +12,27 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
   const select = (key: keyof Settings, label: string, english: string, options: [string,string,string][]) => row(label, english, `<select data-pref="${key}"${disabled}>${options.map(([value,zh,en]) => `<option value="${value}" ${settings[key] === value ? 'selected' : ''}>${t(zh,en)}</option>`).join('')}</select>`);
   const section = (label: string, english: string, content: string) => `<details class="preference-section" open><summary>${t(label,english)}</summary><div class="settings-group">${content}</div></details>`;
   const button = (action: string, zh: string, en: string, attrs = '') => `<button class="subtle" data-action="${action}" ${attrs}>${t(zh,en)}</button>`;
+  const widgetName = (id: WidgetId): string => ({
+    media: t('音乐','Music'), calendar: t('日历','Calendar'), notes: t('笔记','Notes'), files: t('文件架','Files'),
+  })[id];
+  const layoutEditor = (enabled: WidgetId[]): string => {
+    const order = [...enabled, ...widgetIds.filter(id => !enabled.includes(id))];
+    const rows = order.map(id => {
+      const visible = enabled.includes(id), index = enabled.indexOf(id);
+      return `<div class="layout-row${visible ? '' : ' is-hidden'}" data-widget-row="${id}">
+        <span class="layout-grip" aria-hidden="true"${visible ? '' : ' data-disabled="true"'}>⠿</span>
+        <span class="layout-index">${visible ? index + 1 : '—'}</span>
+        <span class="layout-name"><b>${widgetName(id)}</b><small>${visible ? t('概览中显示','Visible in overview') : t('已隐藏','Hidden')}</small></span>
+        <span class="layout-actions">
+          <button data-action="layout-move" data-id="${id}" data-delta="-1" class="layout-arrow" ${visible && index > 0 ? '' : 'disabled'} aria-label="${t('上移','Move up')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button>
+          <button data-action="layout-move" data-id="${id}" data-delta="1" class="layout-arrow" ${visible && index >= 0 && index < enabled.length - 1 ? '' : 'disabled'} aria-label="${t('下移','Move down')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button>
+          <button data-action="layout-toggle" data-id="${id}" class="layout-toggle${visible ? ' on' : ''}" aria-pressed="${visible}">${visible ? t('隐藏','Hide') : t('显示','Show')}</button>
+        </span>
+      </div>`;
+    }).join('');
+    const presets = layoutPresets.map(p => `<button class="layout-preset${enabled.join('|') === p.widgets.join('|') ? ' is-active' : ''}" data-action="layout-preset" data-id="${p.id}" aria-pressed="${enabled.join('|') === p.widgets.join('|')}">${t(p.label, p.labelEn)}</button>`).join('');
+    return `<div class="layout-editor" data-layout-editor><div class="layout-list">${rows}</div><div class="layout-presets"><span>${t('布局方案','Layout presets')}</span>${presets}<button class="text-button" data-action="layout-reset">${t('恢复默认','Reset')}</button></div><p class="hint">${t('拖动左侧手柄调整顺序，顺序同时决定概览卡片排列。','Drag the grip to reorder; this order also drives the overview grid.')}</p></div>`;
+  };
   return `<div class="widget-header"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3z"/><circle cx="12" cy="12" r="3"/></svg><b>${t('设置')}</b><span class="grow"></span></div>`
     + section('外观与语言','Appearance and language', select('appearance','外观','Appearance',[['dark','深色','Dark'],['light','浅色','Light'],['system','跟随系统','System']])
       + select('language','语言','Language',[['auto','跟随系统','System'],['zh','中文','中文'],['en','English','English']])
@@ -18,8 +41,9 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
     + section('窗口尺寸','Window dimensions', number('islandWidth','药丸宽度','Island width',40,600) + number('islandHeight','药丸高度','Island height',8,120)
       + number('lyricsIslandWidth','歌词药丸宽度','Ticker island width',60,800) + number('lyricsIslandHeight','歌词药丸高度','Ticker island height',10,160)
       + number('panelWidth','面板宽度','Panel width',160,1200) + number('panelHeight','面板最大高度','Maximum panel height',160,1000))
-    + section('面板与交互','Panel and interaction', ['media','calendar','notes','files'].map((id,i) => row(['音乐','日历','笔记','文件架'][i],['Music','Calendar','Notes','Files'][i], `<input data-widget="${id}" type="checkbox" ${settings.enabledWidgets.includes(id as never) ? 'checked' : ''}${disabled}>`)).join('')
-      + check('showHistory','显示任务历史','Show focus history') + number('historyLimit','历史显示条数','History entries',1,20)
+    + section('面板布局','Panel layout', layoutEditor(settings.enabledWidgets as WidgetId[]))
+    + section('全局快捷键','Global shortcut', `<div class="shortcut-row"><span class="shortcut-value${settings.globalShortcut ? '' : ' is-empty'}" id="shortcut-value">${settings.globalShortcut ? escape(settings.globalShortcut) : t('未设置','Not set')}</span><button class="subtle" data-action="shortcut-record">${t('录制','Record')}</button><button class="text-button" data-action="shortcut-clear" ${settings.globalShortcut ? '' : 'disabled'}>${t('清除','Clear')}</button></div><p class="hint">${t('任意应用中展开/收起面板；组合键必须包含 Ctrl、Alt 或 Win。','Toggle the panel from any app; the combination must include Ctrl, Alt or Win.')}</p>`)
+    + section('面板与交互','Panel and interaction', check('showHistory','显示任务历史','Show focus history') + number('historyLimit','历史显示条数','History entries',1,20)
       + check('hoverExpand','悬停展开','Expand on hover') + check('scrollExpand','上下滑动展开与收起','Swipe down to expand, up to collapse')
       + number('hoverExitDelayMs','悬停移出收起延迟（毫秒）','Hover exit delay (ms)',0,10000)
       + number('idleCollapseMs','空闲收起延迟（毫秒，0 关闭）','Idle collapse delay (ms, 0 disables)',0,600000))

@@ -11,6 +11,8 @@ pub mod storage;
 pub mod windowing;
 
 #[cfg(feature = "desktop")]
+pub mod hotkey;
+#[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]
 pub use desktop::run;

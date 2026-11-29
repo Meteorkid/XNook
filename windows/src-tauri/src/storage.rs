@@ -41,6 +41,7 @@ impl Store {
         let current = fs::metadata(&self.path).map_err(|error|error.to_string())?;
         if copied != before.len() || after.len() != before.len() || after.modified().ok() != before.modified().ok()
             || current.len() != before.len() || current.modified().ok() != before.modified().ok() { return Err("备份期间原文件发生变化，已停止恢复，请重试".into()); }
+        drop(original); drop(destination);
         atomic_write(&self.path, content.as_bytes()).map_err(|error| format!("空存储写入失败，备份位于 {}：{error}", backup.display()))?;
         Ok(backup.to_string_lossy().into_owned())
     }

@@ -17,6 +17,10 @@ pub fn validate(settings: &Value) -> Result<(), String> {
     for key in ["quietHoursStart", "quietHoursEnd"] {
         if object.get(key).is_some_and(|value| !value.as_str().is_some_and(valid_time)) { return Err(format!("设置 {key} 必须为 HH:mm")); }
     }
+    if object.get("globalShortcut").is_some_and(|value| !value.is_null()
+        && !value.as_str().is_some_and(|text| text.len() <= 64 && text.contains('+'))) {
+        return Err("设置 globalShortcut 格式无效".into());
+    }
     for key in ["preferredMediaSourceId", "selectedGifId"] {
         if object.get(key).is_some_and(|value| !value.is_null() && !value.as_str().is_some_and(|id| crate::media_selection::validate_source_id(id).is_ok())) { return Err(format!("设置 {key} 标识无效")); }
     }
@@ -44,7 +48,7 @@ mod tests {
         assert!(validate(&value).is_ok());
     }
     #[test] fn new_settings_reject_wrong_types_ranges_and_duplicate_widgets() {
-        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!(""))] {
+        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!("")),("globalShortcut",serde_json::json!(42))] {
             let mut value = old(); value[key] = invalid; assert!(validate(&value).is_err(), "{key}");
         }
     }

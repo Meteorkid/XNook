@@ -1,5 +1,6 @@
 import './styles.css';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { listen } from '@tauri-apps/api/event';
 import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus } from './bridge';
 import { addFiles, deleteNote, emptyStore, endSession, historyPage, linkFiles, linkNote, newNote, noteTitle, openLinkedNote, refreshLinkedNote, resumeSession, searchNotes, startSession, undoDeleteNote, type Note, type FlowSession, type Settings, type CalendarSource } from './domain';
 import { StoreController } from './storage';
@@ -10,6 +11,7 @@ import { panelShortcut } from './keyboard';
 import { ExitGate } from './exit';
 import { MediaSelection, type MediaAction } from './media-selection';
 import { CollapsePolicy, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, widgetIds, windowSize, type WidgetId } from './preferences';
+import { moveWidget, presetWidgets, toggleWidget } from './layout';
 import { html, language, locale, setLanguage, t } from './i18n';
 import { settingsView } from './settings-view';
 import { planReminders, RefreshScheduler } from './calendar-services';
@@ -71,6 +73,7 @@ let deleted: Note | null = null, toastTimer: ReturnType<typeof setTimeout>;
 let peer: PeerStatus = { installed: false, running: false, compatible: false, detail: t('正在检查 XIsland…') }, switching = false;
 let media = emptyMedia(), lyrics: Lyrics | null = null, lyricStatus = '', mediaKey = '';
 let mediaContentDirty = false, mediaSelectorDirty = false, seeking = false;
+let recordingShortcut = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined, composing = false, mounted = false;
 let gifs: GifInfo[] = [], gifData = '', gifStill = '', gifGeneration = 0;
 let sharedPreferences: IslandPreferences = { swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }, sharedReady = false;
@@ -149,6 +152,26 @@ function applyVisualPreferences(): void {
   root.style.setProperty('--jelly-scale', String(jellyScale(settings.jellyIntensity)));
   if (reduceMotion() || expanded) { root.classList.remove('jelly'); root.style.setProperty('--magnetic-x','0px'); }
 }
+function shortcutKeyLabel(key: string): string | null {
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase();
+  if (key === ' ' || key === 'Spacebar') return 'Space';
+  if (/^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return key;
+  return null;
+}
+function beginShortcutRecording(): void {
+  recordingShortcut = true;
+  const value = document.querySelector<HTMLElement>('#shortcut-value');
+  if (value) { value.textContent = t('按下组合键…','Press a combination…'); value.classList.add('recording'); }
+  document.querySelector('[data-action="shortcut-record"]')?.classList.add('recording');
+}
+function endShortcutRecording(message?: string): void {
+  if (!recordingShortcut && !document.querySelector('.recording')) return;
+  recordingShortcut = false;
+  document.querySelector('[data-action="shortcut-record"]')?.classList.remove('recording');
+  const value = document.querySelector<HTMLElement>('#shortcut-value');
+  value?.classList.remove('recording');
+  if (message) toast(message);
+}
 function protectedInteraction(): boolean {
   const active = document.activeElement as HTMLElement | null;
   return exitGate.pending || protectsPanel({ editing: !!active?.matches('input,textarea,[contenteditable]'), composing,
@@ -162,8 +185,7 @@ async function transitionPanel(open: boolean, byHover = false): Promise<void> {
 }
 
 function toast(message: string): void {
-  const target = document.querySelector<HTMLElement>('#toast');
-  if (target) { target.textContent = t(message); target.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { target.hidden = true; }, 5500); }
+  const target = document.querySelector<HTMLElement>('#toast');  if (target) { target.textContent = t(message); target.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { target.hidden = true; }, 5500); }
 }
 async function perform(action: () => Promise<unknown> | unknown): Promise<void> {
   try { await action(); } catch (error) { toast(error instanceof Error ? error.message : String(error)); }
@@ -238,10 +260,10 @@ function renderOverview(): string {
   const dates = Array.from({length:7},(_,i) => { const date = new Date(selected); date.setDate(date.getDate()+i-3); return date; });
   return html`<section class="overview-flow" aria-label="NookFlow">${store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm(true)}</section>
     <div class="overview-grid">
-    ${store().settings.enabledWidgets.includes('media') ? html`<section class="overview-card overview-tool"><div class="overview-heading"><span class="card-label">正在播放</span>${button('view:media',t('查看全部','View all'),'arrow','text-button')}</div><strong id="overview-track">${escape(media.available ? media.title : t('等待音乐响起'))}</strong><small id="overview-artist">${escape(media.available ? media.artist : t('连接 Windows 系统媒体会话'))}</small><div id="overview-media-controls">${renderOverviewMediaControls()}</div></section>` : ''}
-    ${store().settings.enabledWidgets.includes('calendar') ? html`<section class="overview-card overview-tool overview-calendar"><div class="overview-heading"><span class="card-label">${t('所选日日程','Selected day')}</span>${button('view:calendar',t('查看全部','View all'),'arrow','text-button')}</div><div class="overview-dates" aria-label="${t('选择日程日期','Choose agenda date')}">${dates.map(date=>button(`overview-day:${dayKey(date)}`,String(date.getDate()),'',`day ${dayKey(date)===selectedDay ? 'selected' : ''}`,`aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}"`)).join('')}</div><small>${selected.toLocaleDateString(locale(),{month:'long',day:'numeric',weekday:'short'})}</small><div class="overview-agenda">${agenda.length ? agenda.map(event=>renderEvent(event,true)).join('') : html`<p class="hint">${t(dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? '今天的日程已结束' : '这一天还没有日程',dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? 'Today’s events have ended' : 'No events on this day')}</p>`}</div>${selectedDay!==dayKey(new Date()) ? button('calendar-today',t('回到今天'),'','text-button') : ''}</section>` : ''}
-    ${store().settings.enabledWidgets.includes('notes') ? html`<section class="overview-card overview-tool"><div class="overview-heading"><span class="card-label">随手记</span>${button('view:notes',t('查看全部','View all'),'arrow','text-button')}</div>${button('note-new',t('新建笔记'),'plus','subtle',editDisabled())}<div class="overview-list">${recentNotes.length ? recentNotes.map(note=>button('overview-note',escape(displayNoteTitle(note)),'notes','overview-item',`data-id="${escape(note.id)}"`,true)).join('') : html`<small>${t('你的笔记会出现在这里')}</small>`}</div></section>` : ''}
-    ${store().settings.enabledWidgets.includes('files') ? html`<section class="overview-card overview-tool"><div class="overview-heading"><span class="card-label">文件架</span>${button('view:files',t('查看全部','View all'),'arrow','text-button')}</div>${button('files-add',t('添加文件'),'plus','subtle',editDisabled())}<div class="overview-list">${store().files.slice(0,4).map(file=>button('file-open',escape(file.name),'files','overview-item',`data-id="${escape(file.id)}" title="${escape(file.path)}"`,true)).join('') || html`<small>${t('文件架还是空的。','Your file shelf is empty.')}</small>`}</div></section>` : ''}
+    ${store().settings.enabledWidgets.includes('media') ? html`<section class="overview-card overview-tool" data-widget="media" style="order:${store().settings.enabledWidgets.indexOf('media')}"><div class="overview-heading"><span class="card-label">正在播放</span>${button('view:media',t('查看全部','View all'),'arrow','text-button')}</div><strong id="overview-track">${escape(media.available ? media.title : t('等待音乐响起'))}</strong><small id="overview-artist">${escape(media.available ? media.artist : t('连接 Windows 系统媒体会话'))}</small><div id="overview-media-controls">${renderOverviewMediaControls()}</div></section>` : ''}
+    ${store().settings.enabledWidgets.includes('calendar') ? html`<section class="overview-card overview-tool overview-calendar" data-widget="calendar" style="order:${store().settings.enabledWidgets.indexOf('calendar')}"><div class="overview-heading"><span class="card-label">${t('所选日日程','Selected day')}</span>${button('view:calendar',t('查看全部','View all'),'arrow','text-button')}</div><div class="overview-dates" aria-label="${t('选择日程日期','Choose agenda date')}">${dates.map(date=>button(`overview-day:${dayKey(date)}`,String(date.getDate()),'',`day ${dayKey(date)===selectedDay ? 'selected' : ''}`,`aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}"`)).join('')}</div><small>${selected.toLocaleDateString(locale(),{month:'long',day:'numeric',weekday:'short'})}</small><div class="overview-agenda">${agenda.length ? agenda.map(event=>renderEvent(event,true)).join('') : html`<p class="hint">${t(dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? '今天的日程已结束' : '这一天还没有日程',dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? 'Today’s events have ended' : 'No events on this day')}</p>`}</div>${selectedDay!==dayKey(new Date()) ? button('calendar-today',t('回到今天'),'','text-button') : ''}</section>` : ''}
+    ${store().settings.enabledWidgets.includes('notes') ? html`<section class="overview-card overview-tool" data-widget="notes" style="order:${store().settings.enabledWidgets.indexOf('notes')}"><div class="overview-heading"><span class="card-label">随手记</span>${button('view:notes',t('查看全部','View all'),'arrow','text-button')}</div>${button('note-new',t('新建笔记'),'plus','subtle',editDisabled())}<div class="overview-list">${recentNotes.length ? recentNotes.map(note=>button('overview-note',escape(displayNoteTitle(note)),'notes','overview-item',`data-id="${escape(note.id)}"`,true)).join('') : html`<small>${t('你的笔记会出现在这里')}</small>`}</div></section>` : ''}
+    ${store().settings.enabledWidgets.includes('files') ? html`<section class="overview-card overview-tool" data-widget="files" style="order:${store().settings.enabledWidgets.indexOf('files')}"><div class="overview-heading"><span class="card-label">文件架</span>${button('view:files',t('查看全部','View all'),'arrow','text-button')}</div>${button('files-add',t('添加文件'),'plus','subtle',editDisabled())}<div class="overview-list">${store().files.slice(0,4).map(file=>button('file-open',escape(file.name),'files','overview-item',`data-id="${escape(file.id)}" title="${escape(file.path)}"`,true)).join('') || html`<small>${t('文件架还是空的。','Your file shelf is empty.')}</small>`}</div></section>` : ''}
     </div>${renderRecentHistory()}`;
 }
 function renderOverviewMediaControls(): string {
@@ -488,7 +510,19 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     }); return;
   }
   if (name === 'updates-check') { updateStatus = await bridge.updates(true); if (view === 'settings') render(); return; }
-  if (name === 'updates-open') { await bridge.openUpdate(); return; }
+  if (name === 'layout-move') {
+    const id = element.dataset.id as WidgetId, delta = Number(element.dataset.delta);
+    if (delta) await setPreference('enabledWidgets', moveWidget(store().settings.enabledWidgets, id, delta));
+    return;
+  }
+  if (name === 'layout-toggle') {
+    await setPreference('enabledWidgets', toggleWidget(store().settings.enabledWidgets, element.dataset.id as WidgetId));
+    return;
+  }
+  if (name === 'layout-preset') { await setPreference('enabledWidgets', presetWidgets(element.dataset.id || '')); return; }
+  if (name === 'layout-reset') { await setPreference('enabledWidgets', presetWidgets('balanced')); return; }
+  if (name === 'shortcut-record') { beginShortcutRecording(); return; }
+  if (name === 'shortcut-clear') { endShortcutRecording(); await setPreference('globalShortcut', null); return; }  if (name === 'updates-open') { await bridge.openUpdate(); return; }
   if (name === 'calendar-default') { await bridge.openCalendar(); return; }
   if (name === 'calendar-open') { const source = store().calendars.find(c => c.id === element.dataset.id); if (source) await bridge.openCalendar(source.path); return; }
   if (name === 'reminder-test') { await bridge.reminder(store().settings.reminderSound); return; }
@@ -673,11 +707,6 @@ root.addEventListener('change', event => {
     ensureEditing();
     panelActionAt = Date.now();
     if (target.dataset.pref) { await setPreference(target.dataset.pref as keyof Settings, target.type === 'checkbox' ? target.checked : target.type === 'number' ? Number(target.value) : target.dataset.pref === 'selectedGifId' ? target.value || null : target.value); return; }
-    if (target.dataset.widget) {
-      const widgets = store().settings.enabledWidgets.filter(id => id !== target.dataset.widget);
-      if (target.checked) widgets.push(target.dataset.widget as WidgetId);
-      await setPreference('enabledWidgets', widgetIds.filter(id => widgets.includes(id))); render(); return;
-    }
     if (target.dataset.shared) {
       if (!sharedReady) throw new Error(t('联动配置尚未读取','Shared preferences have not loaded'));
       const key = target.dataset.shared as keyof IslandPreferences, value = target.type === 'checkbox' ? target.checked : target.value;
@@ -743,11 +772,54 @@ document.addEventListener('keydown', event => {
   else if (shortcut === 'new-note') void perform(() => action('note-new', root));
   else if (visibleWidgets().includes(shortcut)) void perform(() => selectView(shortcut));
 });
+document.addEventListener('keydown', event => {
+  if (!recordingShortcut) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+  if (event.key === 'Escape') { endShortcutRecording(t('已取消录制','Recording cancelled')); render(); return; }
+  if (['Control','Alt','Shift','Meta','OS','Win'].includes(event.key)) return;
+  const key = shortcutKeyLabel(event.key);
+  if (!key) { toast(t('快捷键主键仅支持字母、数字、F1–F24 或空格','Shortcut keys support letters, numbers, F1–F24 or Space')); return; }
+  const parts: string[] = [];
+  if (event.ctrlKey) parts.push('Ctrl'); if (event.altKey) parts.push('Alt');
+  if (event.shiftKey) parts.push('Shift'); if (event.metaKey) parts.push('Win');
+  if (!event.ctrlKey && !event.altKey && !event.metaKey) { toast(t('快捷键必须包含 Ctrl、Alt 或 Win','Shortcut must include Ctrl, Alt or Win')); return; }
+  const accelerator = [...parts, key].join('+');
+  endShortcutRecording();
+  void perform(async () => { try { await setPreference('globalShortcut', accelerator); toast(`${t('全局快捷键已设为','Global shortcut set to')} ${accelerator}`); } catch (error) { render(); throw error; } });
+}, true);
 let dragging = false, dragPending = false;
 root.addEventListener('pointerdown', event => { if ((event.target as HTMLElement).id === 'drag-handle' && event.button === 0) { dragging = true; (event.target as HTMLElement).setPointerCapture(event.pointerId); void perform(() => bridge.drag('begin')); } });
 root.addEventListener('pointermove', () => { if (dragging && !dragPending) { dragPending = true; void bridge.drag('update').catch(error => toast(String(error))).finally(() => { dragPending = false; }); } });
 function endDrag(): void { if (dragging) { dragging = false; void perform(() => bridge.drag('end')); } }
 root.addEventListener('pointerup', endDrag); root.addEventListener('pointercancel', endDrag);
+// 布局编辑器：拖动左侧手柄排序，松手后把可见组件顺序持久化。
+let layoutDrag: { id: WidgetId; pointerId: number } | null = null;
+const layoutRow = (id: string): HTMLElement | null => root.querySelector<HTMLElement>(`[data-widget-row="${id}"]`);
+root.addEventListener('pointerdown', event => {
+  const grip = (event.target as HTMLElement).closest<HTMLElement>('.layout-grip');
+  const row = grip?.closest<HTMLElement>('[data-widget-row]');
+  const id = row?.dataset.widgetRow as WidgetId | undefined;
+  if (!grip || !row || !id || grip.dataset.disabled === 'true' || event.button !== 0) return;
+  layoutDrag = { id, pointerId: event.pointerId };
+  grip.setPointerCapture(event.pointerId); row.classList.add('dragging'); event.preventDefault();
+});
+root.addEventListener('pointermove', event => {
+  if (!layoutDrag || event.pointerId !== layoutDrag.pointerId) return;
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-widget-row]');
+  const dragged = layoutRow(layoutDrag.id);
+  if (!target || !dragged || !target.parentElement || target.dataset.widgetRow === layoutDrag.id) return;
+  const rect = target.getBoundingClientRect();
+  target.parentElement.insertBefore(dragged, event.clientY < rect.top + rect.height / 2 ? target : target.nextSibling);
+});
+function endLayoutDrag(event: PointerEvent): void {
+  if (!layoutDrag || event.pointerId !== layoutDrag.pointerId) return;
+  const dragged = layoutRow(layoutDrag.id); layoutDrag = null; dragged?.classList.remove('dragging');
+  const order = [...root.querySelectorAll<HTMLElement>('[data-widget-row]')]
+    .map(row => row.dataset.widgetRow)
+    .filter((id): id is WidgetId => store().settings.enabledWidgets.includes(id as WidgetId));
+  if (order.join('|') !== store().settings.enabledWidgets.join('|')) void perform(() => setPreference('enabledWidgets', order));
+}
+root.addEventListener('pointerup', endLayoutDrag); root.addEventListener('pointercancel', endLayoutDrag);
 async function selectMediaSource(preferredSourceId: string | null): Promise<void> {
   ensureEditing();
   if (storage.blocked) throw new Error(t('存储受保护，暂时不能保存播放器选择'));
@@ -894,7 +966,7 @@ function setPreference(key: keyof Settings, value: unknown): Promise<void> {
     if (key === 'autoCheckUpdates' && next.autoCheckUpdates) { nextAutomaticUpdate = 0; void maybeCheckUpdates(); }
     await persist(); await resizeWindow();
     if (key === 'enabledWidgets' && widgetIds.includes(view as WidgetId) && !next.enabledWidgets.includes(view as WidgetId)) view = 'overview';
-    if (key === 'language' || key === 'appearance' || key === 'enabledWidgets') render();
+    if (key === 'language' || key === 'appearance' || key === 'enabledWidgets' || key === 'globalShortcut') render();
     else updateClock();
   });
   preferenceQueue = attempt.catch(() => {});
@@ -1108,6 +1180,12 @@ async function init(): Promise<void> {
   await Promise.all([refreshPeer(), refreshSharedPreferences(), refreshGifs(), perform(pollMedia)]);
   if (loginError) toast(`${t('无法读取登录项：','Could not read launch-at-login state: ')}${String(loginError)}`);
   if (native) {
+    void listen<string>('global-hotkey', () => {
+      void perform(async () => {
+        if (exitGate.pending) return;
+        if (expanded) await transitionPanel(false); else await transitionPanel(true);
+      });
+    });
     void maybeCheckUpdates();
     void serviceCalendars();
   }

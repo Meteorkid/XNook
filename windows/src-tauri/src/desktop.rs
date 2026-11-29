@@ -54,8 +54,9 @@ async fn recover_store(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 }
 
 #[tauri::command]
-fn apply_preferences(window: tauri::WebviewWindow, state: tauri::State<DesktopState>, settings: serde_json::Value) -> Result<(), String> {
+fn apply_preferences(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>, settings: serde_json::Value) -> Result<(), String> {
     owner(&window)?; crate::preferences::validate(&settings)?;
+    crate::hotkey::apply(&app, settings["globalShortcut"].as_str())?;
     let pinned = settings["visibleOnAllDesktops"].as_bool().unwrap_or(false);
     {
         let previous = state.pinned.lock().map_err(|_| "虚拟桌面状态不可用")?;
@@ -467,7 +468,7 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { api, .. } => {
                 if !app.state::<DesktopState>().exit.authorized() { api.prevent_exit(); request_exit(app); }
             }
-            tauri::RunEvent::Exit => { if let Some(link) = &app.state::<DesktopState>().link { link.shutdown(); } }
+            tauri::RunEvent::Exit => { crate::hotkey::shutdown(); if let Some(link) = &app.state::<DesktopState>().link { link.shutdown(); } }
             _ => {}
         });
 }

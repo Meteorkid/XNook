@@ -10,6 +10,7 @@ export interface Preferences {
   reminderEnabled: boolean; reminderLeadMinutes: number; reminderSound: 'default' | 'asterisk' | 'exclamation';
   quietHoursEnabled: boolean; quietHoursStart: string; quietHoursEnd: string; autoRefreshCalendars: boolean;
   autoCheckUpdates: boolean; launchAtLogin: boolean; visibleOnAllDesktops: boolean;
+  globalShortcut: string | null;
 }
 export const defaultPreferences: Preferences = {
   appearance: 'dark', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
@@ -17,7 +18,7 @@ export const defaultPreferences: Preferences = {
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
   reminderEnabled: false, reminderLeadMinutes: 5, reminderSound: 'default', quietHoursEnabled: false, quietHoursStart: '22:00', quietHoursEnd: '07:00',
-  autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false,
+  autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false, globalShortcut: null,
 };
 const ranges: Partial<Record<keyof Preferences, [number, number, boolean?]>> = {
   panelWidth: [160, 1200], panelHeight: [160, 1000], islandWidth: [40, 600], islandHeight: [8, 120],
@@ -37,6 +38,9 @@ export function parsePreferences(source: Record<string, unknown>): Preferences {
     else if (key === 'enabledWidgets') valid = Array.isArray(value) && value.every(item => widgetIds.includes(item as WidgetId)) && new Set(value).size === value.length;
     else if (key === 'selectedGifId') valid = value === null || typeof value === 'string' && !!value.trim() && !value.includes('\0') && value.length <= 4096;
     else if (key === 'quietHoursStart' || key === 'quietHoursEnd') valid = typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+    else if (key === 'globalShortcut') valid = value === null || typeof value === 'string' && value.length <= 64
+      && /^(?:(?:Ctrl|Alt|Shift|Win)\+){1,4}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space)$/.test(value)
+      && (value.includes('Ctrl') || value.includes('Alt') || value.includes('Win'));
     else valid = typeof value === 'boolean';
     if (!valid) throw new Error(`设置 ${key} 无效，已阻止覆盖原件`);
     (result as unknown as Record<string, unknown>)[key] = structuredClone(value);

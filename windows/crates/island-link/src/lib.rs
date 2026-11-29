@@ -142,7 +142,7 @@ impl Link {
         let peer = self.identity.peer();
         let registration = self.registration(peer)?;
         let running = self.is_running(peer)?;
-        let Some(registration) = registration else { return Ok(PeerStatus { installed: false, running, compatible: false, detail: "请先启动新版对方应用一次，登记本机安装位置（XNook 0.1.0 / XIsland 0.1.4 起）".into() }); };
+        let Some(registration) = registration else { return Ok(PeerStatus { installed: false, running, compatible: false, detail: "请先启动新版对方应用一次，登记本机安装位置".into() }); };
         let installed = validate_executable(peer, &registration.executable).is_ok();
         let compatible = registration.protocol == PROTOCOL_VERSION && registration.identity == peer;
         Ok(PeerStatus { installed, running, compatible, detail: if !compatible { "对方联动协议版本不兼容，请更新两个应用" } else if !installed { "已登记的对方程序不存在，请重新安装并启动一次" } else if running { "对方正在运行，可切换" } else { "切换时将启动对方" }.into() })
@@ -356,9 +356,20 @@ fn default_directory() -> Result<PathBuf, String> {
     #[cfg(not(windows))] { Err("双应用联动仅在 Windows 客户端启用".into()) }
 }
 fn validate_executable(identity: Identity, path: &Path) -> Result<(), String> {
-    let expected = if cfg!(windows) { format!("{}.exe",identity.name()) } else { identity.name().into() };
-    if !path.is_absolute() || path.file_name().and_then(|v|v.to_str()).is_none_or(|v|!v.eq_ignore_ascii_case(&expected)) || !path.is_file() { return Err("对方程序路径无效，请启动正式客户端重新登记".into()); }
+    if !path.is_absolute() || !path.is_file() { return Err("对方程序路径无效，请启动正式客户端重新登记".into()); }
+    let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else { return Err("对方程序路径无效，请启动正式客户端重新登记".into()); };
+    if !executable_name_matches(identity, file_name) { return Err("对方程序路径无效，请启动正式客户端重新登记".into()); }
     Ok(())
+}
+
+fn executable_name_matches(identity: Identity, file_name: &str) -> bool {
+    let expected: &[&str] = match identity {
+        Identity::XNook => &["xnook.exe"],
+        // 当前 X Island 客户端以 XIsland.App.exe 发布；0.1.4 配套包仍使用 xisland.exe。
+        Identity::XIsland => &["xisland.exe", "xisland.app.exe"],
+    };
+    let name = file_name.to_ascii_lowercase();
+    expected.iter().any(|candidate| name == *candidate) || (!cfg!(windows) && name == identity.name())
 }
 fn open_lock(path: &Path) -> Result<File, String> {
     if fs::symlink_metadata(path).is_ok_and(|m|m.file_type().is_symlink()) { return Err("联动锁不能是符号链接".into()); }
@@ -381,3 +392,24 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
 }
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64 }
 fn io_error(error: std::io::Error) -> String { error.to_string() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_executable_names_cover_current_x_island_and_reject_other_files() {
+        let root = std::env::temp_dir().join(format!("island-link-names-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        for name in ["xisland.exe", "XIsland.App.exe", "xnook.exe"] {
+            fs::write(root.join(name), b"").unwrap();
+        }
+        assert!(validate_executable(Identity::XIsland, &root.join("xisland.exe")).is_ok());
+        assert!(validate_executable(Identity::XIsland, &root.join("XIsland.App.exe")).is_ok());
+        assert!(validate_executable(Identity::XNook, &root.join("xnook.exe")).is_ok());
+        assert!(validate_executable(Identity::XIsland, &root.join("xnook.exe")).is_err());
+        assert!(validate_executable(Identity::XNook, &root.join("XIsland.App.exe")).is_err());
+        assert!(validate_executable(Identity::XIsland, &root.join("xisland.exe.bak")).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+}

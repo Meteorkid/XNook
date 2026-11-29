@@ -2,6 +2,7 @@ export const widgetIds = ['media', 'calendar', 'notes', 'files'] as const;
 export type WidgetId = typeof widgetIds[number];
 export type BackgroundStyle = 'solid' | 'black' | 'light' | 'glass';
 export type MediaAmbientStyle = 'off' | 'glow' | 'dynamicBlur';
+export type CaptionLanguage = 'auto' | 'zh-CN' | 'en-US';
 export interface SavedLayout { id: string; name: string; widgets: WidgetId[]; }
 export interface Preferences {
   appearance: 'dark' | 'light' | 'system'; backgroundStyle: BackgroundStyle;
@@ -11,6 +12,7 @@ export interface Preferences {
   hoverExpand: boolean; scrollExpand: boolean; hoverExitDelayMs: number; idleCollapseMs: number;
   reduceMotion: boolean; jellyIntensity: 'off' | 'low' | 'medium' | 'high'; magnetic: boolean; hideCursor: boolean;
   showTicker: boolean; tickerSpeed: number; selectedGifId: string | null;
+  showLiveCaptions: boolean; captionLanguage: CaptionLanguage; captionDevice: string;
   activityNotificationsEnabled: boolean; claudeCompletionEnabled: boolean; calendarReminderActivityEnabled: boolean;
   reminderEnabled: boolean; reminderLeadMinutes: number; reminderSound: 'default' | 'asterisk' | 'exclamation';
   quietHoursEnabled: boolean; quietHoursStart: string; quietHoursEnd: string; autoRefreshCalendars: boolean;
@@ -22,6 +24,7 @@ export const defaultPreferences: Preferences = {
   lyricsIslandWidth: 263, lyricsIslandHeight: 62, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
+  showLiveCaptions: false, captionLanguage: 'auto', captionDevice: '',
   activityNotificationsEnabled: true, claudeCompletionEnabled: false, calendarReminderActivityEnabled: true,
   reminderEnabled: false, reminderLeadMinutes: 5, reminderSound: 'default', quietHoursEnabled: false, quietHoursStart: '22:00', quietHoursEnd: '07:00',
   autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false, globalShortcut: null, savedLayouts: [],
@@ -33,7 +36,8 @@ const ranges: Partial<Record<keyof Preferences, [number, number, boolean?]>> = {
 };
 const enums: Partial<Record<keyof Preferences, string[]>> = { appearance: ['dark', 'light', 'system'],
   backgroundStyle: ['solid', 'black', 'light', 'glass'], mediaAmbientStyle: ['off', 'glow', 'dynamicBlur'],
-  language: ['auto', 'zh', 'en'], jellyIntensity: ['off', 'low', 'medium', 'high'], reminderSound: ['default', 'asterisk', 'exclamation'] };
+  language: ['auto', 'zh', 'en'], jellyIntensity: ['off', 'low', 'medium', 'high'], reminderSound: ['default', 'asterisk', 'exclamation'],
+  captionLanguage: ['auto', 'zh-CN', 'en-US'] };
 export function parsePreferences(source: Record<string, unknown>): Preferences {
   const result = structuredClone(defaultPreferences);
   for (const key of Object.keys(defaultPreferences) as (keyof Preferences)[]) {
@@ -45,6 +49,8 @@ export function parsePreferences(source: Record<string, unknown>): Preferences {
     else if (key === 'enabledWidgets') valid = Array.isArray(value) && value.every(item => widgetIds.includes(item as WidgetId)) && new Set(value).size === value.length;
     else if (key === 'selectedGifId') valid = value === null || typeof value === 'string' && !!value.trim() && !value.includes('\0') && value.length <= 4096;
     else if (key === 'quietHoursStart' || key === 'quietHoursEnd') valid = typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+    else if (key === 'captionDevice') valid = typeof value === 'string' && value.length <= 200
+      && !/[\r\n\0]/.test(value);
     else if (key === 'globalShortcut') valid = value === null || typeof value === 'string' && value.length <= 64
       && /^(?:(?:Ctrl|Alt|Shift|Win)\+){1,4}(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|Space)$/.test(value)
       && (value.includes('Ctrl') || value.includes('Alt') || value.includes('Win'));

@@ -16,6 +16,7 @@ struct DesktopState {
     gifs: Arc<GifLibrary>,
     updates: UpdateService,
     claude: crate::claude::ClaudeService,
+    caption: crate::caption::CaptionService,
     pinned: Mutex<bool>,
     background: Mutex<String>,
     link: Option<Arc<Link>>,
@@ -174,6 +175,30 @@ fn hotkey_status() -> crate::hotkey::HotkeyStatus { crate::hotkey::status() }
 fn claude_status(window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::claude::ClaudeStatus, String> {
     owner(&window)?;
     Ok(state.claude.status())
+}
+
+#[tauri::command]
+fn caption_start(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>, locale: String, device: Option<String>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    state.caption.start(&app, &locale, device.as_deref())
+}
+
+#[tauri::command]
+fn caption_devices(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<Vec<crate::caption::CaptionDevice>, String> {
+    owner(&window)?;
+    state.caption.devices(&app)
+}
+
+#[tauri::command]
+fn caption_stop(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    state.caption.stop(Some(&app))
+}
+
+#[tauri::command]
+fn caption_status(window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    Ok(state.caption.status())
 }
 
 #[tauri::command]
@@ -423,7 +448,8 @@ pub fn run() {
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
             lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
             copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, open_media_player,
-            check_updates, open_update_page, island_get_preferences, island_set_preferences, take_tray_actions, claude_status])
+            check_updates, open_update_page, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
+            caption_start, caption_devices, caption_stop, caption_status])
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
             match event {
@@ -441,8 +467,9 @@ pub fn run() {
             let mut controller = WindowController::default();
             if let Some(link) = &link { controller.set_link(link.clone()); }
             let claude = crate::claude::ClaudeService::new(data.clone(), app.handle().clone());
+            let caption = crate::caption::CaptionService::new();
             app.manage(DesktopState { store: Arc::new(Store::new(data.join("store.json"))), window: Mutex::new(controller), media: MediaService::default(),
-                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data).map_err(std::io::Error::other)?, claude, pinned: Mutex::new(false), background: Mutex::new(String::new()), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
+                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data).map_err(std::io::Error::other)?, claude, caption, pinned: Mutex::new(false), background: Mutex::new(String::new()), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
             use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder};
             let show = MenuItem::with_id(app, "show", "显示 XNook", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
@@ -500,7 +527,7 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 crate::hotkey::shutdown();
-                if let Some(state) = app.try_state::<DesktopState>() { state.claude.shutdown(); }
+                if let Some(state) = app.try_state::<DesktopState>() { state.claude.shutdown(); state.caption.shutdown(); }
                 if let Some(link) = &app.state::<DesktopState>().link { link.shutdown(); }
             }
             _ => {}

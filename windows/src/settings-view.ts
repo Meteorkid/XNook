@@ -1,15 +1,21 @@
 import type { Settings } from './domain';
-import type { GifInfo, IslandPreferences, UpdateStatus } from './bridge';
+import type { GifInfo, IslandPreferences, UpdateStatus, CaptionDevice } from './bridge';
 import { t } from './i18n';
 import { layoutPresets } from './layout';
 import { widgetIds, type SavedLayout, type WidgetId } from './preferences';
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
-export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null): string {
+export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null, captionDevices: CaptionDevice[] = []): string {
   const disabled = blocked ? ' disabled' : '';
   const row = (label: string, english: string, control: string, help = '') => `<label class="setting"><span><b>${t(label, english)}</b>${help ? `<small>${help}</small>` : ''}</span>${control}</label>`;
   const check = (key: keyof Settings, label: string, english: string, help = '') => row(label, english, `<input id="setting-${key}" data-pref="${key}" type="checkbox" ${settings[key] ? 'checked' : ''}${disabled}>`, help);
   const number = (key: keyof Settings, label: string, english: string, min: number, max: number, step = 1) => row(label, english, `<input class="setting-number" data-pref="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${settings[key]}"${disabled}>`);
   const select = (key: keyof Settings, label: string, english: string, options: [string,string,string][]) => row(label, english, `<select data-pref="${key}"${disabled}>${options.map(([value,zh,en]) => `<option value="${value}" ${settings[key] === value ? 'selected' : ''}>${t(zh,en)}</option>`).join('')}</select>`);
+  const selectedDevice = settings.captionDevice || '';
+  const selectedDeviceKnown = captionDevices.some(device => device.name === selectedDevice);
+  const captionDeviceOptions = [`<option value="" ${selectedDevice ? '' : 'selected'}>${t('默认输出设备','Default output device')}</option>`]
+    .concat(captionDevices.map(device => `<option value="${escape(device.name)}" ${device.name === selectedDevice ? 'selected' : ''}>${escape(device.name)}${device.isDefault ? ` · ${t('默认','default')}` : ''}</option>`))
+    .concat(selectedDevice && !selectedDeviceKnown ? [`<option value="${escape(selectedDevice)}" selected>${escape(selectedDevice)} · ${t('当前不可用','unavailable')}</option>`] : [])
+    .join('');
   const section = (label: string, english: string, content: string) => `<details class="preference-section" open><summary>${t(label,english)}</summary><div class="settings-group">${content}</div></details>`;
   const button = (action: string, zh: string, en: string, attrs = '') => `<button class="subtle" data-action="${action}" ${attrs}>${t(zh,en)}</button>`;
   const widgetName = (id: WidgetId): string => ({
@@ -57,6 +63,12 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
       + check('showTicker','显示收起曲目信息','Show collapsed track information') + number('tickerSpeed','跑马灯速度（像素/秒）','Ticker speed (px/s)',1,200)
       + row('当前 GIF','Selected GIF', `<select data-pref="selectedGifId"${disabled}><option value="">${t('默认波形','Default waveform')}</option>${gifs.map(gif => `<option value="${escape(gif.id)}" ${settings.selectedGifId === gif.id ? 'selected' : ''}>${escape(gif.name)}</option>`).join('')}</select>`)
       + `<div class="settings-actions">${button('gif-import','导入 GIF','Import GIF',disabled)}${button('gif-delete','删除所选 GIF','Delete selected GIF', !settings.selectedGifId || blocked ? 'disabled' : '')}</div>`)
+    + section('实时字幕','Live captions', check('showLiveCaptions','启用实时字幕','Enable live captions',t('捕获系统正在播放的声音，在收起胶囊中显示本机识别结果；不保存录音、不上传。','Captures the sound your system is playing and shows on-device recognition in the collapsed island; no recording is kept and nothing is uploaded.'))
+      + select('captionLanguage','识别语言','Recognition language',[['auto','跟随系统','System'],['zh-CN','中文','Chinese'],['en-US','English','English']])
+      + row('输出设备','Output device',`<select id="caption-device" data-pref="captionDevice"${disabled}>${captionDeviceOptions}</select>`)
+      + `<div class="caption-state"><span>${t('字幕状态','Caption status')}</span><b id="caption-status" data-state="idle">${t('未启用','Disabled')}</b></div>`
+      + `<div class="settings-actions">${button('caption-restart','重启字幕','Restart captions')}</div>`
+      + `<p class="hint" id="caption-help">${t('使用 Windows 本机离线听写（Windows SAPI）。系统音频只在本机内存中切段，识别用的临时 WAV 在系统临时目录内即用即删，不上传、不长期保留；识别质量取决于已安装的中文/英文语音包。','Uses Windows on-device dictation (Windows SAPI). System audio is segmented in memory; temporary WAV files live in the system temp folder and are deleted right after recognition. Nothing is uploaded or retained. Accuracy depends on the installed Chinese/English speech pack.')}</p>`)
     + section('日历与提醒','Calendar and reminders', check('autoRefreshCalendars','自动刷新本地日历','Refresh local calendars automatically')
       + check('calendarReminderActivityEnabled','日历提醒显示短提示','Show calendar activity notices',t('在收起胶囊中短暂显示将要开始的日程；声音仍由下方开关单独控制','Show upcoming events briefly in the collapsed island; sound stays independently controlled below'))
       + check('reminderEnabled','播放日历提醒音','Play calendar reminders') + number('reminderLeadMinutes','提前提醒分钟数','Reminder lead (minutes)',0,1440)

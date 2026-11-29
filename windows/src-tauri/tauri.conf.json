@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "XNook",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "identifier": "top.imagentx.xnook.windows",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/build-caption-worker.mjs && npm run dev",
     "devUrl": "http://127.0.0.1:1421",
-    "beforeBuildCommand": "node scripts/build-inputs.mjs && npm run build",
+    "beforeBuildCommand": "node scripts/build-inputs.mjs && node scripts/build-caption-worker.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -37,6 +37,9 @@
     "active": true,
     "targets": [
       "nsis"
+    ],
+    "externalBin": [
+      "binaries/caption-worker"
     ],
     "category": "Productivity",
     "publisher": "Meteor Store",

@@ -5,17 +5,20 @@ pub fn validate(settings: &Value) -> Result<(), String> {
     for key in ["followPointer", "hideInFullscreen", "lyricsEnabled"] {
         if !settings[key].is_boolean() { return Err(format!("设置 {key} 必须为布尔值")); }
     }
-    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "activityNotificationsEnabled", "claudeCompletionEnabled", "calendarReminderActivityEnabled", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops"] {
+    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "activityNotificationsEnabled", "claudeCompletionEnabled", "calendarReminderActivityEnabled", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops", "showLiveCaptions"] {
         if object.get(key).is_some_and(|value| !value.is_boolean()) { return Err(format!("设置 {key} 必须为布尔值")); }
     }
     for (key, min, max, integer) in [("panelWidth",160.0,1200.0,false),("panelHeight",160.0,1000.0,false),("islandWidth",40.0,600.0,false),("islandHeight",8.0,120.0,false),("lyricsIslandWidth",60.0,800.0,false),("lyricsIslandHeight",10.0,160.0,false),("historyLimit",1.0,20.0,true),("hoverExitDelayMs",0.0,10000.0,true),("idleCollapseMs",0.0,600000.0,true),("tickerSpeed",1.0,200.0,false),("reminderLeadMinutes",0.0,1440.0,true)] {
         if object.get(key).is_some_and(|value| !value.as_f64().is_some_and(|n| n.is_finite() && n >= min && n <= max && (!integer || n.fract() == 0.0))) { return Err(format!("设置 {key} 超出允许范围")); }
     }
-    for (key, allowed) in [("appearance", vec!["dark","light","system"]),("backgroundStyle",vec!["solid","black","light","glass"]),("mediaAmbientStyle",vec!["off","glow","dynamicBlur"]),("language",vec!["auto","zh","en"]),("jellyIntensity",vec!["off","low","medium","high"]),("reminderSound",vec!["default","asterisk","exclamation"])] {
+    for (key, allowed) in [("appearance", vec!["dark","light","system"]),("backgroundStyle",vec!["solid","black","light","glass"]),("mediaAmbientStyle",vec!["off","glow","dynamicBlur"]),("language",vec!["auto","zh","en"]),("jellyIntensity",vec!["off","low","medium","high"]),("reminderSound",vec!["default","asterisk","exclamation"]),("captionLanguage",vec!["auto","zh-CN","en-US"])] {
         if object.get(key).is_some_and(|value| !value.as_str().is_some_and(|text| allowed.contains(&text))) { return Err(format!("设置 {key} 的选项无效")); }
     }
     for key in ["quietHoursStart", "quietHoursEnd"] {
         if object.get(key).is_some_and(|value| !value.as_str().is_some_and(valid_time)) { return Err(format!("设置 {key} 必须为 HH:mm")); }
+    }
+    if object.get("captionDevice").is_some_and(|value| !value.as_str().is_some_and(|text| text.chars().count() <= 200 && !text.chars().any(|character| matches!(character, '\r' | '\n' | '\0')))) {
+        return Err("设置 captionDevice 必须为短设备名称".into());
     }
     if object.get("globalShortcut").is_some_and(|value| !value.is_null()
         && !value.as_str().is_some_and(|text| text.len() <= 64 && text.contains('+'))) {
@@ -60,10 +63,11 @@ mod tests {
     #[test] fn old_settings_and_valid_new_values_are_accepted() {
         let mut value = old(); assert!(validate(&value).is_ok());
         value["appearance"] = "system".into(); value["panelWidth"] = 1200.into(); value["idleCollapseMs"] = 0.into(); value["enabledWidgets"] = serde_json::json!([]); value["quietHoursStart"] = "23:59".into();
+        value["showLiveCaptions"] = true.into(); value["captionLanguage"] = "zh-CN".into(); value["captionDevice"] = "扬声器 (Steam Streaming Speakers)".into();
         assert!(validate(&value).is_ok());
     }
     #[test] fn new_settings_reject_wrong_types_ranges_and_duplicate_widgets() {
-        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!("")),("globalShortcut",serde_json::json!(42))] {
+        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!("")),("globalShortcut",serde_json::json!(42)),("showLiveCaptions",serde_json::json!("yes")),("captionLanguage",serde_json::json!("ja-JP")),("captionDevice",serde_json::json!("设备\n注入"))] {
             let mut value = old(); value[key] = invalid; assert!(validate(&value).is_err(), "{key}");
         }
     }

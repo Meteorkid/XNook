@@ -1,7 +1,8 @@
 import './styles.css';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { listen } from '@tauri-apps/api/event';
-import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus, type ClaudeStatus } from './bridge';
+import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus, type ClaudeStatus, type CaptionStatus, type CaptionDevice } from './bridge';
+import { captionLineIsFresh, captionLineVisible, captionStatusLabel, resolveCaptionLocale } from './caption';
 import { addFiles, deleteNote, emptyStore, endSession, historyPage, linkFiles, linkNote, newNote, noteTitle, openLinkedNote, refreshLinkedNote, resumeSession, searchNotes, startSession, undoDeleteNote, type Note, type FlowSession, type Settings, type CalendarSource } from './domain';
 import { StoreController } from './storage';
 import type { CalendarEvent } from './calendar';
@@ -95,6 +96,11 @@ let mediaContentDirty = false, mediaSelectorDirty = false, seeking = false;
 let recordingShortcut = false;
 let hotkeyListenerReady = false, hotkeyEventCount = 0, hotkeyListenerError = '';
 let claudeStatus: ClaudeStatus | null = null;
+const emptyCaptionStatus = (): CaptionStatus => ({ state: 'idle', locale: 'zh-CN', message: null, lastError: null, startedAt: null, line: null, lineAt: null });
+let captionStatus: CaptionStatus = emptyCaptionStatus();
+let captionBusy = false;
+let captionDevices: CaptionDevice[] = [];
+let captionDevicesLoading = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined, composing = false, mounted = false;
 let gifs: GifInfo[] = [], gifData = '', gifStill = '', gifGeneration = 0;
 let sharedPreferences: IslandPreferences = { swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }, sharedReady = false;
@@ -125,7 +131,8 @@ const mediaSelection = new MediaSelection({ snapshot: bridge.media, control: bri
 const store = () => storage.store;
 const editDisabled = (): string => storage.blocked ? ' disabled' : '';
 const reduceMotion = (): boolean => store().settings.reduceMotion || reducedMedia.matches;
-const tickerVisible = (): boolean => activityVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled));
+const captionVisible = (): boolean => captionLineVisible(store().settings.showLiveCaptions, captionStatus);
+const tickerVisible = (): boolean => activityVisible() || captionVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled));
 const activityVisible = (): boolean => !expanded && !!activities.current && store().settings.activityNotificationsEnabled;
 const visibleWidgets = (): View[] => ['overview', 'canvas', ...store().settings.enabledWidgets, 'flow'];
 function activeTicker(): string {
@@ -136,11 +143,12 @@ function activeTicker(): string {
     if (line >= 0 && lyrics?.lines[line]?.text) return lyrics.lines[line].text;
     if (lyrics?.plain.trim()) return lyrics.plain.trim().split('\n').find(Boolean) || '';
   }
+  if (captionVisible() && captionStatus.line) return captionStatus.line;
   return store().settings.showTicker ? [media.title, media.artist].filter(Boolean).join(' — ') : '';
 }
 function syncActivity(): void {
   const bar = document.querySelector<HTMLElement>('.pill-ticker');
-  const show = !expanded && (activityVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled)));
+  const show = !expanded && (activityVisible() || captionVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled)));
   if (bar) bar.hidden = !show;
   root.dataset.ticker = String(tickerVisible());
   applyVisualPreferences();
@@ -223,6 +231,74 @@ function claudeStateLabel(status: ClaudeStatus | null): string {
   return t('未启用','Disabled');
 }
 /** 设置页每次重绘后同步原生监听状态，按钮只在 hook 已生成时可复制。 */
+function captionLabel(): string {
+  return captionStatusLabel(captionStatus, {
+    idle: t('未启用','Disabled'),
+    starting: t('正在启动','Starting'),
+    running: t('监听中','Listening'),
+    failed: t('启动失败','Failed'),
+    chinese: t('中文','Chinese'),
+    english: t('English','English'),
+  });
+}
+function refreshCaptionStatus(): void {
+  const label = document.querySelector<HTMLElement>('#caption-status');
+  if (!label) return;
+  label.textContent = native ? captionLabel() : t('仅 Windows 客户端提供','Windows client only');
+  label.dataset.state = native ? captionStatus.state : 'failed';
+  const restart = document.querySelector<HTMLButtonElement>('[data-action="caption-restart"]');
+  if (restart) restart.disabled = !native || captionBusy;
+}
+function captionDeviceOptionMarkup(selected: string): string {
+  const known = captionDevices.some(device => device.name === selected);
+  return [
+    `<option value="">${t('默认输出设备','Default output device')}</option>`,
+    ...captionDevices.map(device => `<option value="${escape(device.name)}">${escape(device.name)}${device.isDefault ? ` · ${t('默认','default')}` : ''}</option>`),
+    ...(selected && !known ? [`<option value="${escape(selected)}">${escape(selected)} · ${t('当前不可用','unavailable')}</option>`] : []),
+  ].join('');
+}
+async function refreshCaptionDevices(): Promise<void> {
+  if (!native || captionDevicesLoading) return;
+  const select = document.querySelector<HTMLSelectElement>('#caption-device');
+  if (!select) return;
+  captionDevicesLoading = true;
+  try {
+    captionDevices = await bridge.captionDevices();
+  } catch (error) {
+    if (!captionDevices.length) toast(String(error));
+  } finally {
+    captionDevicesLoading = false;
+    const current = document.querySelector<HTMLSelectElement>('#caption-device');
+    if (!current) return;
+    const selected = store().settings.captionDevice || '';
+    current.innerHTML = captionDeviceOptionMarkup(selected);
+    current.value = selected;
+  }
+}
+async function startCaption(): Promise<void> {
+  if (!native) throw new Error(t('实时字幕需要 Windows 客户端','Live captions require the Windows client'));
+  if (captionBusy) return;
+  captionBusy = true; refreshCaptionStatus();
+  try {
+    const locale = resolveCaptionLocale(store().settings.captionLanguage, navigator.language || '');
+    captionStatus = await bridge.captionStart(locale, store().settings.captionDevice);
+  } catch (error) {
+    captionStatus = { ...captionStatus, state: 'failed', lastError: String(error), message: String(error) };
+    throw error;
+  } finally {
+    captionBusy = false; refreshCaptionStatus(); updateClock();
+  }
+}
+async function stopCaption(): Promise<void> {
+  if (!native) return;
+  captionBusy = true; refreshCaptionStatus();
+  try { captionStatus = await bridge.captionStop(); }
+  finally { captionBusy = false; refreshCaptionStatus(); syncActivity(); }
+}
+async function restartCaption(): Promise<void> {
+  await stopCaption();
+  await startCaption();
+}
 async function refreshClaudeStatus(): Promise<void> {
   const label = document.querySelector<HTMLElement>('#claude-status');
   const copy = document.querySelector<HTMLButtonElement>('#claude-copy-config');
@@ -330,7 +406,7 @@ function render(): void {
   const peerText = document.querySelector('#peer-detail'); if (peerText) peerText.textContent = peer.detail;
   updateClock();
   void refreshMediaAmbient();
-  if (view === 'settings') void refreshClaudeStatus();
+  if (view === 'settings') { void refreshClaudeStatus(); refreshCaptionStatus(); void refreshCaptionDevices(); }
 }
 function renderView(): string {
   if (view === 'overview') return renderOverview();
@@ -539,7 +615,7 @@ function renderFlow(): string {
   return title + (store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm()) + (store().settings.showHistory ? renderRecentHistory() : button('flow-history',t('全部历史','All history'),'arrow','text-button'));
 }
 function renderSettings(): string {
-  return settingsView(store().settings, sharedPreferences, gifs, updateStatus, storage.blocked, sharedReady, lastBackupPath);
+  return settingsView(store().settings, sharedPreferences, gifs, updateStatus, storage.blocked, sharedReady, lastBackupPath, captionDevices);
 }
 
 function calendarRange(): { from: Date; to: Date } {
@@ -695,6 +771,7 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     }); return;
   }
   if (name === 'updates-check') { updateStatus = await bridge.updates(true); if (view === 'settings') render(); return; }
+  if (name === 'caption-restart') { await restartCaption(); return; }
   if (name === 'canvas-edit') {
     if (storage.blocked) throw new Error(t('存储受保护'));
     canvasDraft = structuredClone(store().panelLayout);
@@ -838,10 +915,11 @@ async function action(name: string, element: HTMLElement): Promise<void> {
   if (name === 'diagnostics-copy') {
     const settings = store().settings;
     const diagnostics = {
-      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.2', userAgent: navigator.userAgent,
+      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.3', userAgent: navigator.userAgent,
       viewport: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, appearance: settings.appearance, language: settings.language,
       panel: `${settings.panelWidth}x${settings.panelHeight}`, island: `${settings.islandWidth}x${settings.islandHeight}`,
       widgets: settings.enabledWidgets, savedLayouts: settings.savedLayouts?.length || 0, globalShortcut: settings.globalShortcut,
+      captions: { enabled: settings.showLiveCaptions, language: settings.captionLanguage, state: captionStatus.state, locale: captionStatus.locale, lastError: captionStatus.lastError },
       hotkey: await bridge.hotkeyStatus(), hotkeyListener: { ready: hotkeyListenerReady, events: hotkeyEventCount, error: hotkeyListenerError }, storageBlocked: storage.blocked, native,
     };
     await copyText(JSON.stringify(diagnostics, null, 2));
@@ -1408,6 +1486,10 @@ function checkFocusDeadline(): void {
 }
 function interactionTick(): void {
   if (document.hidden) return;
+  if (captionStatus.line && !captionLineIsFresh(captionStatus)) {
+    captionStatus = { ...captionStatus, line: null };
+    syncActivity();
+  }
   activityTick();
   if (Date.now() - lastDeadlineCheck >= 1000) { lastDeadlineCheck = Date.now(); checkFocusDeadline(); }
   const protectedNow = protectedInteraction(), now = Date.now();
@@ -1441,6 +1523,16 @@ function setPreference(key: keyof Settings, value: unknown): Promise<void> {
     if (key === 'mediaAmbientStyle' || key === 'reduceMotion') void refreshMediaAmbient();
     if (key === 'claudeCompletionEnabled') void refreshClaudeStatus();
     await persist(); await resizeWindow();
+    if (key === 'showLiveCaptions') {
+      try { if (next.showLiveCaptions) await startCaption(); else await stopCaption(); }
+      catch (error) { toast(String(error)); }
+    }
+    if (key === 'captionLanguage' && next.showLiveCaptions) {
+      try { await restartCaption(); } catch (error) { toast(String(error)); }
+    }
+    if (key === 'captionDevice' && next.showLiveCaptions) {
+      try { await restartCaption(); } catch (error) { toast(String(error)); }
+    }
     if (key === 'enabledWidgets' && widgetIds.includes(view as WidgetId) && !next.enabledWidgets.includes(view as WidgetId)) view = 'overview';
     if (key === 'language' || key === 'appearance' || key === 'enabledWidgets' || key === 'globalShortcut' || key === 'savedLayouts') render();
     else updateClock();
@@ -1625,7 +1717,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) { panelActionAt = Date.now(); collapsePolicy.reset(); void perform(pollMedia); void calendarTick(); void refreshSharedPreferences(); if(view==='files') void refreshFileStatuses(); }
   updateClock();
 });
-window.addEventListener('pagehide',()=>{ lyricController.cancel(); calendarController?.abort(); calendarImportController?.abort(); refreshScheduler.cancel(); calendarClient.dispose(); });
+window.addEventListener('pagehide',()=>{ lyricController.cancel(); calendarController?.abort(); calendarImportController?.abort(); refreshScheduler.cancel(); calendarClient.dispose(); if (native) void bridge.captionStop().catch(() => {}); });
 darkMedia.addEventListener('change', () => { applyVisualPreferences(); });
 reducedMedia.addEventListener('change', () => { applyVisualPreferences(); void loadSelectedGif(); updateClock(); });
 /** WebView2 有时把页面按 1.6 缩放渲染（系统 125%），导致 CSS 视口变窄、触发紧凑断点。把缩放归一到系统 DPI，保证 800 逻辑宽 = mac 面板宽。 */
@@ -1684,6 +1776,19 @@ async function init(): Promise<void> {
       });
     } catch (error) {
       toast(t('Claude Code 接收监听注册失败：','Could not register the Claude Code listener: ') + String(error));
+    }
+    try {
+      await listen<CaptionStatus>('caption-state', event => {
+        captionStatus = { ...emptyCaptionStatus(), ...event.payload };
+        refreshCaptionStatus();
+        syncActivity();
+        updateClock();
+      });
+    } catch (error) {
+      toast(t('字幕状态监听注册失败：','Could not register the caption listener: ') + String(error));
+    }
+    if (store().settings.showLiveCaptions) {
+      void startCaption().catch(error => toast(String(error)));
     }
     void maybeCheckUpdates();
     void serviceCalendars();

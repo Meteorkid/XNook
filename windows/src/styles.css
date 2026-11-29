@@ -648,3 +648,9 @@ main{overflow-x:hidden}
 .layout-canvas-link{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--xn-stroke);border-radius:8px;background:var(--xn-card);margin-top:8px}.layout-canvas-link>span{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.layout-canvas-link b{font-size:11px}.layout-canvas-link small{font-size:9px;color:var(--xn-text-3);line-height:1.5}.layout-canvas-link button{flex:none}
 .canvas-profile #canvas-rename-name{flex:1;height:24px;padding:3px 6px;font-size:9px;min-width:0}.canvas-profile-tools{display:flex;align-items:center;gap:2px;flex:none}.canvas-profile-tools .text-button{font-size:8px;padding:3px 4px}.canvas-profile-tools .icon-button{width:20px;height:20px;padding:3px}.canvas-profile-tools .icon-button svg{width:11px;height:11px}
 .canvas-media-art{width:44px;height:44px;border-radius:7px;background:var(--xn-card-hover);display:flex;align-items:center;justify-content:center;color:var(--xn-accent);flex:none}
+.caption-state{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--xn-stroke)}
+.caption-state span{font-size:10px;color:var(--xn-text-3)}
+.caption-state b{font-size:11px;font-weight:500;color:var(--xn-text-2);text-align:right;overflow-wrap:anywhere}
+.caption-state b[data-state=running]{color:var(--xn-accent)}
+.caption-state b[data-state=failed]{color:#e5a08d}
+#caption-device{max-width:320px}

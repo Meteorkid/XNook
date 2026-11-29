@@ -1,6 +1,6 @@
 {
   "name": "xnook-windows",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "build": "tsc --noEmit && vite build",
+    "caption:build": "node scripts/build-caption-worker.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri"
   },

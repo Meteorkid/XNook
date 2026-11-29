@@ -14,6 +14,8 @@ pub mod windowing;
 #[cfg(feature = "desktop")]
 pub mod hotkey;
 #[cfg(feature = "desktop")]
+pub mod caption;
+#[cfg(feature = "desktop")]
 pub mod claude;
 #[cfg(feature = "desktop")]
 mod desktop;

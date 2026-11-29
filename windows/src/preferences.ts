@@ -1,23 +1,28 @@
 export const widgetIds = ['media', 'calendar', 'notes', 'files'] as const;
 export type WidgetId = typeof widgetIds[number];
+export type BackgroundStyle = 'solid' | 'black' | 'light' | 'glass';
+export type MediaAmbientStyle = 'off' | 'glow' | 'dynamicBlur';
 export interface SavedLayout { id: string; name: string; widgets: WidgetId[]; }
 export interface Preferences {
-  appearance: 'dark' | 'light' | 'system'; language: 'auto' | 'zh' | 'en';
+  appearance: 'dark' | 'light' | 'system'; backgroundStyle: BackgroundStyle;
+  mediaAmbientStyle: MediaAmbientStyle; language: 'auto' | 'zh' | 'en';
   panelWidth: number; panelHeight: number; islandWidth: number; islandHeight: number; lyricsIslandWidth: number; lyricsIslandHeight: number;
   enabledWidgets: WidgetId[]; showHistory: boolean; historyLimit: number;
   hoverExpand: boolean; scrollExpand: boolean; hoverExitDelayMs: number; idleCollapseMs: number;
   reduceMotion: boolean; jellyIntensity: 'off' | 'low' | 'medium' | 'high'; magnetic: boolean; hideCursor: boolean;
   showTicker: boolean; tickerSpeed: number; selectedGifId: string | null;
+  activityNotificationsEnabled: boolean; claudeCompletionEnabled: boolean; calendarReminderActivityEnabled: boolean;
   reminderEnabled: boolean; reminderLeadMinutes: number; reminderSound: 'default' | 'asterisk' | 'exclamation';
   quietHoursEnabled: boolean; quietHoursStart: string; quietHoursEnd: string; autoRefreshCalendars: boolean;
   autoCheckUpdates: boolean; launchAtLogin: boolean; visibleOnAllDesktops: boolean;
   globalShortcut: string | null; savedLayouts: SavedLayout[];
 }
 export const defaultPreferences: Preferences = {
-  appearance: 'dark', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
+  appearance: 'dark', backgroundStyle: 'solid', mediaAmbientStyle: 'glow', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
   lyricsIslandWidth: 263, lyricsIslandHeight: 62, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
+  activityNotificationsEnabled: true, claudeCompletionEnabled: false, calendarReminderActivityEnabled: true,
   reminderEnabled: false, reminderLeadMinutes: 5, reminderSound: 'default', quietHoursEnabled: false, quietHoursStart: '22:00', quietHoursEnd: '07:00',
   autoRefreshCalendars: true, autoCheckUpdates: true, launchAtLogin: false, visibleOnAllDesktops: false, globalShortcut: null, savedLayouts: [],
 };
@@ -26,8 +31,9 @@ const ranges: Partial<Record<keyof Preferences, [number, number, boolean?]>> = {
   lyricsIslandWidth: [60, 800], lyricsIslandHeight: [10, 160], historyLimit: [1, 20, true],
   hoverExitDelayMs: [0, 10000, true], idleCollapseMs: [0, 600000, true], tickerSpeed: [1, 200], reminderLeadMinutes: [0, 1440, true],
 };
-const enums: Partial<Record<keyof Preferences, string[]>> = { appearance: ['dark', 'light', 'system'], language: ['auto', 'zh', 'en'],
-  jellyIntensity: ['off', 'low', 'medium', 'high'], reminderSound: ['default', 'asterisk', 'exclamation'] };
+const enums: Partial<Record<keyof Preferences, string[]>> = { appearance: ['dark', 'light', 'system'],
+  backgroundStyle: ['solid', 'black', 'light', 'glass'], mediaAmbientStyle: ['off', 'glow', 'dynamicBlur'],
+  language: ['auto', 'zh', 'en'], jellyIntensity: ['off', 'low', 'medium', 'high'], reminderSound: ['default', 'asterisk', 'exclamation'] };
 export function parsePreferences(source: Record<string, unknown>): Preferences {
   const result = structuredClone(defaultPreferences);
   for (const key of Object.keys(defaultPreferences) as (keyof Preferences)[]) {
@@ -70,6 +76,12 @@ export function windowSize(settings: Preferences, expanded: boolean, ticker: boo
 }
 export function resolvedAppearance(mode: Preferences['appearance'], systemDark: boolean): 'dark' | 'light' {
   return mode === 'system' ? systemDark ? 'dark' : 'light' : mode;
+}
+/** 背景预设优先于应用外观；玻璃始终使用深色文字令牌。 */
+export function effectiveAppearance(settings: Pick<Preferences, 'appearance' | 'backgroundStyle'>, systemDark: boolean): 'dark' | 'light' {
+  if (settings.backgroundStyle === 'black' || settings.backgroundStyle === 'glass') return 'dark';
+  if (settings.backgroundStyle === 'light') return 'light';
+  return resolvedAppearance(settings.appearance, systemDark);
 }
 /** 向内形变，不借用原生窗口外的绘制空间；强度仍有独立幅度。 */
 export function jellyScale(intensity: Preferences['jellyIntensity']): number {

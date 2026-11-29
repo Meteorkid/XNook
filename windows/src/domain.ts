@@ -12,10 +12,10 @@ export interface Settings extends Preferences { followPointer: boolean; hideInFu
 export const validMediaSourceId = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\0') && value.length <= 4096;
 export interface Store {
   version: 1; notes: Note[]; files: ShelfFile[]; calendars: CalendarSource[];
-  activeSession: FlowSession | null; history: FlowSession[]; settings: Settings; remindedEvents: string[];
+  activeSession: FlowSession | null; history: FlowSession[]; settings: Settings; remindedEvents: string[]; notifiedDeadlines: string[];
 }
 export const emptyStore = (): Store => ({
-  version: 1, notes: [], files: [], calendars: [], activeSession: null, history: [], remindedEvents: [],
+  version: 1, notes: [], files: [], calendars: [], activeSession: null, history: [], remindedEvents: [], notifiedDeadlines: [],
   settings: { ...structuredClone(defaultPreferences), followPointer: true, hideInFullscreen: true, lyricsEnabled: true, preferredMediaSourceId: null },
 });
 export function newNote(title = '', content = '', now = new Date().toISOString()): Note {

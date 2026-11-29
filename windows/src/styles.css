@@ -505,3 +505,57 @@ main{overflow-x:hidden}
 .settings-search{display:flex;align-items:center;gap:8px;margin:2px 0 10px;padding:8px 10px;border:1px solid var(--xn-stroke);border-radius:9px;background:var(--xn-card)}.settings-search svg{width:14px;height:14px;flex:none;color:var(--xn-text-3)}.settings-search input{flex:1;min-width:0;border:0;outline:none;background:transparent;color:var(--xn-text);font:inherit;font-size:12px}.settings-empty{text-align:center;color:var(--xn-text-3);font-size:11px;padding:22px 0}.layout-library{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;margin-top:10px;border-top:1px solid var(--xn-stroke)}.layout-library>span:first-child{font-size:11px;color:var(--xn-text-3)}.layout-empty{font-size:11px;color:var(--xn-text-3)}.saved-layout{display:inline-flex;align-items:center;border:1px solid var(--xn-stroke);border-radius:7px;overflow:hidden}.saved-layout>button{border:0;background:transparent;color:var(--xn-text);font-size:11px;padding:5px 8px;cursor:pointer}.saved-layout>button:last-child{padding:5px 7px;color:var(--xn-text-3);border-left:1px solid var(--xn-stroke)}.saved-layout>button:last-child:hover{color:var(--xn-text)}.saved-layout.is-active{border-color:rgba(100,210,255,.45);background:rgba(100,210,255,.1)}.layout-save-row{display:flex;align-items:center;gap:8px;padding-top:10px}.layout-save-row[hidden]{display:none}.layout-save-row input{flex:1;min-width:0;border:1px solid var(--xn-stroke);border-radius:7px;background:rgba(255,255,255,.04);color:var(--xn-text);font:inherit;font-size:11px;padding:6px 8px;outline:none}.layout-save-row input:focus{border-color:rgba(100,210,255,.5)}[data-appearance=light] .layout-save-row input{background:rgba(0,0,0,.03)}
 .about-head{display:flex;align-items:baseline;gap:8px}.about-head b{font-size:13px;color:var(--xn-text)}.about-head span{font-size:9px;color:var(--xn-text-3)}.about .settings-actions{margin-top:4px}
 .about{margin-top:14px;padding:16px 2px 8px;border-top:1px solid var(--xn-stroke)}
+
+/* 背景预设：纯黑 / 浅色 / Windows Acrylic 玻璃。solid 跟随应用外观。 */
+:root[data-background=black]{
+  --xn-bg:#000;
+}
+:root[data-background=glass]{
+  --xn-bg:rgba(8,10,12,.78);
+  --xn-card:rgba(255,255,255,.085);
+  --xn-card-hover:rgba(255,255,255,.13);
+}
+:root[data-background=glass] .island{
+  background:var(--xn-bg);
+  -webkit-backdrop-filter:blur(30px) saturate(1.35);
+  backdrop-filter:saturate(1.35);
+  border:1px solid rgba(255,255,255,.10);
+}
+:root[data-background=glass] .panel{background:rgba(9,11,13,.18)}
+:root[data-background=glass] .collapsed .island{box-shadow:0 8px 28px rgba(0,0,0,.28)}
+
+/* 媒体氛围：封面左右边缘条取色，只在媒体卡片内部发光。 */
+.ambient-surface{position:relative;isolation:isolate}
+.ambient-surface[data-ambient-ready=true]::before{
+  content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+  background:
+    linear-gradient(135deg,rgba(var(--ambient-primary)/.035),rgba(var(--ambient-secondary)/.025)),
+    radial-gradient(circle at 18% 35%,rgba(var(--ambient-primary)/.13),rgba(var(--ambient-primary)/0) 64%),
+    radial-gradient(circle at 84% 78%,rgba(var(--ambient-secondary)/.10),rgba(var(--ambient-secondary)/0) 58%);
+  transition:background .8s ease,opacity .4s ease;
+}
+:root[data-appearance=light] .ambient-surface[data-ambient-ready=true]::before{
+  background:
+    linear-gradient(135deg,rgba(var(--ambient-primary)/.018),rgba(var(--ambient-secondary)/.012)),
+    radial-gradient(circle at 18% 35%,rgba(var(--ambient-primary)/.045),rgba(var(--ambient-primary)/0) 64%),
+    radial-gradient(circle at 84% 78%,rgba(var(--ambient-secondary)/.038),rgba(var(--ambient-secondary)/0) 58%);
+}
+:root[data-ambient=dynamicBlur] .ambient-surface[data-ambient-ready=true]::before{
+  animation:xn-ambient-drift 20s ease-in-out infinite alternate;
+}
+:root[data-ambient=off] .ambient-surface::before{display:none}
+:root[data-playing=false] .ambient-surface[data-ambient-ready=true]::before{animation-play-state:paused}
+:root[data-reduce-motion=true] .ambient-surface::before{animation:none!important}
+@keyframes xn-ambient-drift{
+  from{transform:translate3d(-2.5%,1.5%,0) scale(1.04)}
+  to{transform:translate3d(2.5%,-1.5%,0) scale(1.08)}
+}
+@media (prefers-reduced-motion:reduce){
+  .ambient-surface::before{animation:none!important}
+}
+
+.claude-state{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--xn-stroke)}
+.claude-state span{font-size:10px;color:var(--xn-text-3)}
+.claude-state b{font-size:11px;font-weight:500;color:var(--xn-text-2);text-align:right;overflow-wrap:anywhere}
+.claude-state b[data-state=listening]{color:var(--xn-accent)}
+.claude-state b[data-state=failed]{color:#e5a08d}

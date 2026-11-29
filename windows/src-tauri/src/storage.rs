@@ -27,7 +27,8 @@ impl Store {
         validate_store(content)?;
         let value: serde_json::Value = serde_json::from_str(content).map_err(|error| error.to_string())?;
         if ["notes","files","calendars","history"].iter().any(|key| !value[*key].as_array().is_some_and(Vec::is_empty)) || !value["activeSession"].is_null()
-            || value.get("remindedEvents").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty)) { return Err("恢复只能写入合法的空存储".into()); }
+            || value.get("remindedEvents").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+            || value.get("notifiedDeadlines").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty)) { return Err("恢复只能写入合法的空存储".into()); }
         let _guard = self.lock.lock().map_err(|_| "存储锁不可用")?;
         let mut original = File::open(&self.path).map_err(|error| format!("无法备份原文件，未恢复：{error}"))?;
         let before = original.metadata().map_err(|error| error.to_string())?;
@@ -75,6 +76,7 @@ fn validate_schema(value: &serde_json::Value) -> bool {
         && value.get("activeSession").is_some_and(|active| active.is_null() || session(active, false))
         && crate::preferences::validate(&value["settings"]).is_ok()
         && value.get("remindedEvents").is_none_or(|items| list(items, 5000, |item| item.as_str().is_some_and(|id| crate::media_selection::validate_source_id(id).is_ok())))
+        && value.get("notifiedDeadlines").is_none_or(|items| list(items, 5000, |item| item.as_str().is_some_and(|key| !key.is_empty() && key.len() <= 512)))
         && ["notes","files","calendars","history"].iter().all(|key| {
             let mut ids = std::collections::HashSet::new();
             value[*key].as_array().is_some_and(|items| items.iter().all(|item| item["id"].as_str().is_some_and(|id| ids.insert(id))))

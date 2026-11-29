@@ -1,16 +1,18 @@
 import './styles.css';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { listen } from '@tauri-apps/api/event';
-import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus } from './bridge';
+import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus, type ClaudeStatus } from './bridge';
 import { addFiles, deleteNote, emptyStore, endSession, historyPage, linkFiles, linkNote, newNote, noteTitle, openLinkedNote, refreshLinkedNote, resumeSession, searchNotes, startSession, undoDeleteNote, type Note, type FlowSession, type Settings, type CalendarSource } from './domain';
 import { StoreController } from './storage';
 import type { CalendarEvent } from './calendar';
 import { CalendarClient } from './calendar-client';
 import { LyricsController, currentLyric, emptyMedia, mediaPosition, trackKey, type Lyrics } from './lyrics';
 import { panelShortcut } from './keyboard';
+import { extractAmbientPalette, paletteCss, type AmbientPalette } from './media-ambient';
+import { ActivityCenter, type ActivityKind } from './activity';
 import { ExitGate } from './exit';
 import { MediaSelection, type MediaAction } from './media-selection';
-import { CollapsePolicy, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, widgetIds, windowSize, type WidgetId } from './preferences';
+import { CollapsePolicy, effectiveAppearance, jellyScale, magneticOffset, parsePreferences, protectsPanel, widgetIds, windowSize, type WidgetId } from './preferences';
 import { deleteLayout, moveWidget, presetWidgets, saveLayout, toggleWidget } from './layout';
 import { html, language, locale, setLanguage, t } from './i18n';
 import { settingsView } from './settings-view';
@@ -72,9 +74,14 @@ let events: CalendarEvent[] = [], calendarWarnings: string[] = [], calendarError
 let deleted: Note | null = null, toastTimer: ReturnType<typeof setTimeout>;
 let peer: PeerStatus = { installed: false, running: false, compatible: false, detail: t('正在检查 XIsland…') }, switching = false;
 let media = emptyMedia(), lyrics: Lyrics | null = null, lyricStatus = '', mediaKey = '';
+const ambientPaletteCache = new Map<string, AmbientPalette>();
+let ambientGeneration = 0;
+const activities = new ActivityCenter();
+let lastDeadlineCheck = 0;
 let mediaContentDirty = false, mediaSelectorDirty = false, seeking = false;
 let recordingShortcut = false;
 let hotkeyListenerReady = false, hotkeyEventCount = 0, hotkeyListenerError = '';
+let claudeStatus: ClaudeStatus | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | undefined, composing = false, mounted = false;
 let gifs: GifInfo[] = [], gifData = '', gifStill = '', gifGeneration = 0;
 let sharedPreferences: IslandPreferences = { swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }, sharedReady = false;
@@ -105,9 +112,11 @@ const mediaSelection = new MediaSelection({ snapshot: bridge.media, control: bri
 const store = () => storage.store;
 const editDisabled = (): string => storage.blocked ? ' disabled' : '';
 const reduceMotion = (): boolean => store().settings.reduceMotion || reducedMedia.matches;
-const tickerVisible = (): boolean => media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled);
+const tickerVisible = (): boolean => activityVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled));
+const activityVisible = (): boolean => !expanded && !!activities.current && store().settings.activityNotificationsEnabled;
 const visibleWidgets = (): View[] => ['overview', ...store().settings.enabledWidgets, 'flow'];
 function activeTicker(): string {
+  if (activityVisible() && activities.current) return activities.current.title;
   if (store().settings.lyricsEnabled) {
     const position = mediaPosition(media);
     const line = position === null ? -1 : currentLyric(lyrics?.lines || [], position);
@@ -115,6 +124,28 @@ function activeTicker(): string {
     if (lyrics?.plain.trim()) return lyrics.plain.trim().split('\n').find(Boolean) || '';
   }
   return store().settings.showTicker ? [media.title, media.artist].filter(Boolean).join(' — ') : '';
+}
+function syncActivity(): void {
+  const bar = document.querySelector<HTMLElement>('.pill-ticker');
+  const show = !expanded && (activityVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled)));
+  if (bar) bar.hidden = !show;
+  root.dataset.ticker = String(tickerVisible());
+  applyVisualPreferences();
+  updateClock();
+  if (!expanded) void resizeWindow();
+}
+/** 活动提示由队列统一调度；展开时走 toast，收起时占用跑马灯行。 */
+function publishActivity(title: string, kind: ActivityKind = 'information', ttlMs = 5000, source = 'xnook', id: string = crypto.randomUUID()): void {
+  if (!store().settings.activityNotificationsEnabled || !title.trim()) return;
+  const accepted = activities.push({ source, id, title, kind, ttlMs });
+  if (!accepted) return;
+  if (expanded) { toast(title); return; }
+  syncActivity();
+}
+function activityTick(): boolean {
+  const changed = activities.tick();
+  if (changed) syncActivity();
+  return changed;
 }
 async function resizeWindow(): Promise<void> {
   const dimensions = windowSize(store().settings, expanded, tickerVisible());
@@ -140,7 +171,9 @@ const contentObserver = new ResizeObserver(schedulePanelSize);
 function applyVisualPreferences(): void {
   const settings = store().settings;
   setLanguage(settings.language); document.documentElement.lang = locale();
-  document.documentElement.dataset.appearance = resolvedAppearance(settings.appearance, darkMedia.matches);
+  document.documentElement.dataset.appearance = effectiveAppearance(settings, darkMedia.matches);
+  document.documentElement.dataset.background = settings.backgroundStyle;
+  document.documentElement.dataset.ambient = settings.mediaAmbientStyle;
   document.documentElement.style.colorScheme = document.documentElement.dataset.appearance;
   root.dataset.reduceMotion = String(reduceMotion()); root.dataset.hideCursor = String(settings.hideCursor);
   root.dataset.ticker = String(tickerVisible());
@@ -168,6 +201,28 @@ async function copyText(text: string): Promise<void> {
     const copied = document.execCommand('copy'); area.remove();
     if (!copied) throw new Error(t('无法写入剪贴板','Could not write to the clipboard'));
   }
+}
+function claudeStateLabel(status: ClaudeStatus | null): string {
+  if (!status) return t('未启用','Disabled');
+  if (status.state === 'listening') return `${t('监听中','Listening')} · 127.0.0.1:${status.port}`;
+  if (status.state === 'starting') return t('正在启动','Starting');
+  if (status.state === 'failed') return `${t('启动失败：','Failed: ')}${status.lastError || t('未知错误','Unknown error')}`;
+  return t('未启用','Disabled');
+}
+/** 设置页每次重绘后同步原生监听状态，按钮只在 hook 已生成时可复制。 */
+async function refreshClaudeStatus(): Promise<void> {
+  const label = document.querySelector<HTMLElement>('#claude-status');
+  const copy = document.querySelector<HTMLButtonElement>('#claude-copy-config');
+  if (!label && !copy) return;
+  if (!native) {
+    if (label) { label.textContent = t('仅 Windows 客户端提供','Windows client only'); label.dataset.state = 'failed'; }
+    if (copy) copy.disabled = true;
+    return;
+  }
+  try { claudeStatus = await bridge.claudeStatus(); }
+  catch (error) { claudeStatus = { state: 'failed', lastError: String(error), port: null, hookAvailable: false, hookConfig: null }; }
+  if (label) { label.textContent = claudeStateLabel(claudeStatus); label.dataset.state = claudeStatus.state; }
+  if (copy) { copy.disabled = !claudeStatus.hookConfig; copy.title = claudeStatus.hookConfig ? t('复制到剪贴板','Copy to clipboard') : t('请先开启接收并等待监听启动','Enable the receiver and wait for it to start'); }
 }
 function closeLayoutSaveRow(): void {
   const row = document.querySelector<HTMLElement>('[data-layout-save-row]');
@@ -261,10 +316,12 @@ function render(): void {
   const content = document.querySelector('#content'); if (content) content.scrollTop = oldScroll;
   const peerText = document.querySelector('#peer-detail'); if (peerText) peerText.textContent = peer.detail;
   updateClock();
+  void refreshMediaAmbient();
+  if (view === 'settings') void refreshClaudeStatus();
 }
 function renderView(): string {
   if (view === 'overview') return renderOverview();
-  if (view === 'media') return html`<div id="media-panel">${renderMedia()}</div>`;
+  if (view === 'media') return html`<div id="media-panel" class="ambient-surface" data-media-ambient>${renderMedia()}</div>`;
   if (view === 'calendar') return renderCalendar();
   if (view === 'notes') return renderNotes();
   if (view === 'files') return renderFiles();
@@ -277,7 +334,7 @@ function renderOverview(): string {
   const dates = Array.from({length:7},(_,i) => { const date = new Date(selected); date.setDate(date.getDate()+i-3); return date; });
   return html`<section class="overview-flow" aria-label="NookFlow">${store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm(true)}</section>
     <div class="overview-grid">
-    ${store().settings.enabledWidgets.includes('media') ? html`<section class="overview-card overview-tool" data-widget="media" style="order:${store().settings.enabledWidgets.indexOf('media')}"><div class="overview-heading"><span class="card-label">正在播放</span>${button('view:media',t('查看全部','View all'),'arrow','text-button')}</div><strong id="overview-track">${escape(media.available ? media.title : t('等待音乐响起'))}</strong><small id="overview-artist">${escape(media.available ? media.artist : t('连接 Windows 系统媒体会话'))}</small><div id="overview-media-controls">${renderOverviewMediaControls()}</div></section>` : ''}
+    ${store().settings.enabledWidgets.includes('media') ? html`<section class="overview-card overview-tool ambient-surface" data-media-ambient data-widget="media" style="order:${store().settings.enabledWidgets.indexOf('media')}"><div class="overview-heading"><span class="card-label">正在播放</span>${button('view:media',t('查看全部','View all'),'arrow','text-button')}</div><strong id="overview-track">${escape(media.available ? media.title : t('等待音乐响起'))}</strong><small id="overview-artist">${escape(media.available ? media.artist : t('连接 Windows 系统媒体会话'))}</small><div id="overview-media-controls">${renderOverviewMediaControls()}</div></section>` : ''}
     ${store().settings.enabledWidgets.includes('calendar') ? html`<section class="overview-card overview-tool overview-calendar" data-widget="calendar" style="order:${store().settings.enabledWidgets.indexOf('calendar')}"><div class="overview-heading"><span class="card-label">${t('所选日日程','Selected day')}</span>${button('view:calendar',t('查看全部','View all'),'arrow','text-button')}</div><div class="overview-dates" aria-label="${t('选择日程日期','Choose agenda date')}">${dates.map(date=>button(`overview-day:${dayKey(date)}`,String(date.getDate()),'',`day ${dayKey(date)===selectedDay ? 'selected' : ''}`,`aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}"`)).join('')}</div><small>${selected.toLocaleDateString(locale(),{month:'long',day:'numeric',weekday:'short'})}</small><div class="overview-agenda">${agenda.length ? agenda.map(event=>renderEvent(event,true)).join('') : html`<p class="hint">${t(dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? '今天的日程已结束' : '这一天还没有日程',dayKey(new Date())===selectedDay && eventsForDay(events,selected).length ? 'Today’s events have ended' : 'No events on this day')}</p>`}</div>${selectedDay!==dayKey(new Date()) ? button('calendar-today',t('回到今天'),'','text-button') : ''}</section>` : ''}
     ${store().settings.enabledWidgets.includes('notes') ? html`<section class="overview-card overview-tool" data-widget="notes" style="order:${store().settings.enabledWidgets.indexOf('notes')}"><div class="overview-heading"><span class="card-label">随手记</span>${button('view:notes',t('查看全部','View all'),'arrow','text-button')}</div>${button('note-new',t('新建笔记'),'plus','subtle',editDisabled())}<div class="overview-list">${recentNotes.length ? recentNotes.map(note=>button('overview-note',escape(displayNoteTitle(note)),'notes','overview-item',`data-id="${escape(note.id)}"`,true)).join('') : html`<small>${t('你的笔记会出现在这里')}</small>`}</div></section>` : ''}
     ${store().settings.enabledWidgets.includes('files') ? html`<section class="overview-card overview-tool" data-widget="files" style="order:${store().settings.enabledWidgets.indexOf('files')}"><div class="overview-heading"><span class="card-label">文件架</span>${button('view:files',t('查看全部','View all'),'arrow','text-button')}</div>${button('files-add',t('添加文件'),'plus','subtle',editDisabled())}<div class="overview-list">${store().files.slice(0,4).map(file=>button('file-open',escape(file.name),'files','overview-item',`data-id="${escape(file.id)}" title="${escape(file.path)}"`,true)).join('') || html`<small>${t('文件架还是空的。','Your file shelf is empty.')}</small>`}</div></section>` : ''}
@@ -567,10 +624,17 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     return;
   }
   if (name === 'shortcut-record') { beginShortcutRecording(); return; }
+  if (name === 'claude-copy-config') {
+    const status = await bridge.claudeStatus();
+    if (!status.hookConfig) throw new Error(t('Claude Hook 尚未生成，请先开启接收','The Claude hook is not ready. Enable the receiver first.'));
+    await copyText(status.hookConfig);
+    toast(t('Claude Code Hook 配置已复制','Claude Code hook config copied'));
+    return;
+  }
   if (name === 'diagnostics-copy') {
     const settings = store().settings;
     const diagnostics = {
-      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.0', userAgent: navigator.userAgent,
+      product: 'XNook Windows', version: updateStatus?.currentVersion || '0.4.1', userAgent: navigator.userAgent,
       viewport: `${innerWidth}x${innerHeight}@${devicePixelRatio}`, appearance: settings.appearance, language: settings.language,
       panel: `${settings.panelWidth}x${settings.panelHeight}`, island: `${settings.islandWidth}x${settings.islandHeight}`,
       widgets: settings.enabledWidgets, savedLayouts: settings.savedLayouts?.length || 0, globalShortcut: settings.globalShortcut,
@@ -947,6 +1011,41 @@ async function pollMedia(): Promise<void> {
       if (!expanded && previousTicker !== tickerVisible()) await resizeWindow();
     }
 }
+function ambientKey(): string {
+  return [media.sessionToken || media.sourceId, media.title, media.artist, media.artwork?.length || 0].join('\u0000');
+}
+function paintMediaAmbient(palette: AmbientPalette | null): void {
+  for (const surface of document.querySelectorAll<HTMLElement>('[data-media-ambient]')) {
+    if (!palette || store().settings.mediaAmbientStyle === 'off') {
+      surface.removeAttribute('data-ambient-ready');
+      surface.style.removeProperty('--ambient-primary');
+      surface.style.removeProperty('--ambient-secondary');
+      continue;
+    }
+    const colors = paletteCss(palette);
+    surface.dataset.ambientReady = 'true';
+    surface.style.setProperty('--ambient-primary', colors.primary);
+    surface.style.setProperty('--ambient-secondary', colors.secondary);
+  }
+}
+/** 只在换歌时解码封面；同一首歌的每秒轮询不会重复取样。 */
+async function refreshMediaAmbient(): Promise<void> {
+  const generation = ++ambientGeneration;
+  const style = store().settings.mediaAmbientStyle;
+  if (style === 'off' || !media.available || !media.artwork || !/^data:image\//.test(media.artwork)) { paintMediaAmbient(null); return; }
+  const key = ambientKey();
+  const cached = ambientPaletteCache.get(key);
+  if (cached) { paintMediaAmbient(cached); return; }
+  const image = new Image();
+  image.src = media.artwork;
+  try { await image.decode(); } catch { return; }
+  if (generation !== ambientGeneration) return;
+  const palette = extractAmbientPalette(image);
+  if (!palette) { paintMediaAmbient(null); return; }
+  ambientPaletteCache.clear();
+  ambientPaletteCache.set(key, palette);
+  if (generation === ambientGeneration) paintMediaAmbient(palette);
+}
 function updateMediaOverview(): void {
   const track = document.querySelector('#overview-track'); if (track) track.textContent = media.available ? media.title : t('等待音乐响起');
   const artist = document.querySelector('#overview-artist'); if (artist) artist.textContent = media.available ? media.artist : t('连接 Windows 系统媒体会话');
@@ -961,6 +1060,7 @@ function updateMediaOverview(): void {
       if (focused) [...controls.querySelectorAll<HTMLElement>('[data-action]')].find(button=>button.dataset.action===focused)?.focus({preventScroll:true});
     }
   }
+  void refreshMediaAmbient();
 }
 function updateSourcePicker(): void {
   const select = document.querySelector<HTMLSelectElement>('#media-source-select');
@@ -980,7 +1080,7 @@ function updateMediaPanel(force = false): void {
   const panel = document.querySelector('#media-content');
   if (!panel) return;
   if (!force && (seeking || document.activeElement?.id === 'media-seek')) { mediaContentDirty = true; return; }
-  panel.innerHTML = renderMediaContent(); mediaContentDirty = false; updateClock();
+  panel.innerHTML = renderMediaContent(); mediaContentDirty = false; updateClock(); void refreshMediaAmbient();
 }
 const tickerLayouts = new WeakMap<HTMLElement, string>();
 function updateClock(): void {
@@ -1012,8 +1112,26 @@ function updateClock(): void {
     }
   }
 }
+function checkFocusDeadline(): void {
+  if (!store().settings.activityNotificationsEnabled || storage.blocked) return;
+  const session = store().activeSession;
+  if (!session?.scheduledEndAt) return;
+  const deadline = Date.parse(session.scheduledEndAt);
+  if (!Number.isFinite(deadline) || Date.now() < deadline) return;
+  const key = `${session.id}@${deadline}`;
+  if (store().notifiedDeadlines.includes(key)) return;
+  try {
+    storage.mutate(candidate => {
+      candidate.notifiedDeadlines = [...new Set([...candidate.notifiedDeadlines, key])].slice(-5000);
+    });
+  } catch { return; }
+  scheduleSave();
+  publishActivity(`${t('任务「','Task “')}${session.title}${t('」已到计划结束时间','” reached its planned end')}`, 'deadline', 6000);
+}
 function interactionTick(): void {
   if (document.hidden) return;
+  activityTick();
+  if (Date.now() - lastDeadlineCheck >= 1000) { lastDeadlineCheck = Date.now(); checkFocusDeadline(); }
   const protectedNow = protectedInteraction(), now = Date.now();
   if (!expanded && pointerInside && store().settings.hoverExpand && now - hoverEnteredAt >= 180 && !protectedNow) { void perform(() => transitionPanel(true, true)); return; }
   const delay = expandedByHover ? Math.max(1,store().settings.hoverExitDelayMs) : store().settings.idleCollapseMs;
@@ -1042,6 +1160,8 @@ function setPreference(key: keyof Settings, value: unknown): Promise<void> {
     if (key === 'selectedGifId' || key === 'reduceMotion') await loadSelectedGif();
     if (key === 'autoRefreshCalendars' && !next.autoRefreshCalendars) refreshScheduler.cancel();
     if (key === 'autoCheckUpdates' && next.autoCheckUpdates) { nextAutomaticUpdate = 0; void maybeCheckUpdates(); }
+    if (key === 'mediaAmbientStyle' || key === 'reduceMotion') void refreshMediaAmbient();
+    if (key === 'claudeCompletionEnabled') void refreshClaudeStatus();
     await persist(); await resizeWindow();
     if (key === 'enabledWidgets' && widgetIds.includes(view as WidgetId) && !next.enabledWidgets.includes(view as WidgetId)) view = 'overview';
     if (key === 'language' || key === 'appearance' || key === 'enabledWidgets' || key === 'globalShortcut' || key === 'savedLayouts') render();
@@ -1143,7 +1263,9 @@ async function serviceCalendars(): Promise<void> {
       await bridge.reminder(store().settings.reminderSound);
       store().remindedEvents = [...new Set([...reminder.remindedEvents, ...reminder.newKeys])].slice(-5000);
       // 保存失败也保留内存去重及错误状态，下一轮不会重复响铃。
-      await persist(); toast(`${t('日程提醒：','Calendar reminder: ')}${reminder.due[0].title}${reminder.due.length > 1 ? t(` 等 ${reminder.due.length} 项`, ` and ${reminder.due.length - 1} more`) : ''}`);
+      const reminderText = `${t('日程提醒：','Calendar reminder: ')}${reminder.due[0].title}${reminder.due.length > 1 ? t(` 等 ${reminder.due.length} 项`, ` and ${reminder.due.length - 1} more`) : ''}`;
+      await persist();
+      if (store().settings.calendarReminderActivityEnabled) publishActivity(reminderText, 'deadline', 5000);
     }
   } catch (error) { toast(String(error)); }
   finally {
@@ -1271,6 +1393,19 @@ async function init(): Promise<void> {
     } catch (error) {
       hotkeyListenerError = String(error);
       toast(t('全局快捷键监听注册失败：','Could not register the global shortcut listener: ') + hotkeyListenerError);
+    }
+    try {
+      await listen<{ source?: string; id?: string; title?: string; kind?: string; createdAt?: string; expiresAt?: string }>('claude-activity', event => {
+        const payload = event.payload;
+        if (!store().settings.claudeCompletionEnabled || payload.source !== 'claude-code' || !payload.id || !payload.title) return;
+        const title = payload.kind === 'failure' ? t('Claude Code 执行失败','Claude Code failed') : t('Claude Code 回复完成','Claude Code response completed');
+        publishActivity(title, payload.kind === 'failure' ? 'failure' : 'completion', 6000, 'claude-code', payload.id);
+      });
+      await listen<string>('claude-receiver-error', event => {
+        if (claudeStatus) claudeStatus.lastError = String(event.payload);
+      });
+    } catch (error) {
+      toast(t('Claude Code 接收监听注册失败：','Could not register the Claude Code listener: ') + String(error));
     }
     void maybeCheckUpdates();
     void serviceCalendars();

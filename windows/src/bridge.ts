@@ -8,6 +8,7 @@ export interface PeerStatus { installed: boolean; running: boolean; compatible: 
 export interface CalendarFile { path: string; name: string; content: string }
 export interface GifInfo { id: string; name: string }
 export interface UpdateStatus { currentVersion: string; latestVersion: string | null; updateAvailable: boolean; url: string | null; checkedAt: string; message: string }
+export interface ClaudeStatus { state: 'disabled' | 'starting' | 'listening' | 'failed'; lastError: string | null; port: number | null; hookAvailable: boolean; hookConfig: string | null }
 export interface IslandPreferences { swipeEnabled: boolean; sensitivity: 'low' | 'medium' | 'high'; startupDisplay: 'lastUsed' | 'xnook' | 'xisland' }
 export type TrayAction = 'settings' | 'checkUpdates';
 export const native = isTauri();
@@ -67,8 +68,10 @@ export const bridge = {
   openCalendar: (path?: string): Promise<void> => native ? invoke('open_calendar', { path }) : Promise.resolve(requireNative()),
   reminder: (sound: Settings['reminderSound']): Promise<void> => native ? invoke('play_reminder_sound', { sound }) : Promise.resolve(requireNative()),
   updates: (force: boolean): Promise<UpdateStatus> => native ? invoke('check_updates', { force }) : Promise.resolve(requireNative()),
-  hotkeyStatus: (): Promise<{ accelerator: string | null; threadId: number; running: boolean }> => native
-    ? invoke('hotkey_status') : Promise.resolve({ accelerator: null, threadId: 0, running: false }),
+  hotkeyStatus: (): Promise<{ accelerator: string | null; thread_id: number; running: boolean }> => native
+    ? invoke('hotkey_status') : Promise.resolve({ accelerator: null, thread_id: 0, running: false }),
+  claudeStatus: (): Promise<ClaudeStatus> => native
+    ? invoke('claude_status') : Promise.resolve({ state: 'disabled', lastError: null, port: null, hookAvailable: false, hookConfig: null }),
   openUpdate: (): Promise<void> => native ? invoke('open_update_page') : Promise.resolve(requireNative()),
   getIslandPreferences: (): Promise<IslandPreferences> => native ? invoke('island_get_preferences') : Promise.resolve({ swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }),
   setIslandPreferences: (preferences: IslandPreferences): Promise<IslandPreferences> => native ? invoke('island_set_preferences', { preferences }) : Promise.resolve(preferences),

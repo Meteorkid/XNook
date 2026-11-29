@@ -39,6 +39,8 @@ function parseStoreContent(content: string | null, allowOversize = false): Store
   v.settings = { ...(v.settings as Record<string, unknown>), ...parsePreferences(v.settings as Record<string, unknown>) };
   if (v.remindedEvents === undefined) v.remindedEvents = [];
   if (!bounded(v.remindedEvents, 5000) || !v.remindedEvents.every(item => text(item) && !!item && item.length <= 8192)) throw new Error('提醒记录已损坏，已阻止覆盖原件');
+  if (v.notifiedDeadlines === undefined) v.notifiedDeadlines = [];
+  if (!bounded(v.notifiedDeadlines, 5000) || !v.notifiedDeadlines.every(item => text(item) && !!item && item.length <= 512)) throw new Error('任务截止提醒记录已损坏，已阻止覆盖原件');
   return v as unknown as Store;
 }
 export type SaveState = { kind: 'saved' | 'saving' | 'error' | 'blocked'; message: string };

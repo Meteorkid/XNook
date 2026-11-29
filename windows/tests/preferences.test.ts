@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollapsePolicy, defaultPreferences, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, windowSize, type InteractionState } from '../src/preferences';
+import { CollapsePolicy, defaultPreferences, effectiveAppearance, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, windowSize, type InteractionState } from '../src/preferences';
 import { emptyStore } from '../src/domain';
 import { parseStore } from '../src/storage';
 import { settingsView } from '../src/settings-view';
@@ -15,6 +15,7 @@ test('旧存储在内存补齐偏好，不改正文或独立默认数组', () =>
   assert.equal(restored.settings.reminderEnabled, false);
   assert.equal(restored.settings.language, 'auto');
   assert.deepEqual(restored.remindedEvents, []);
+  assert.deepEqual(restored.notifiedDeadlines, []);
   restored.settings.enabledWidgets.pop();
   assert.equal(parseStore(raw).settings.enabledWidgets.length, 4);
   assert.equal(defaultPreferences.enabledWidgets.length, 4);
@@ -60,6 +61,30 @@ test('窗口选择展开、普通收起和歌词收起尺寸；系统主题按�
   assert.equal(resolvedAppearance('system',true), 'dark');
   assert.equal(resolvedAppearance('dark',false), 'dark');
   assert.equal(resolvedAppearance('light',true), 'light');
+});
+
+test('背景预设优先于应用外观，黑色与玻璃固定深色、浅色固定浅色', () => {
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'solid' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'system', backgroundStyle: 'solid' }, false), 'light');
+  assert.equal(effectiveAppearance({ appearance: 'light', backgroundStyle: 'black' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'glass' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'light' }, true), 'light');
+});
+
+test('新偏好默认值与非法枚举、缺失字段回退保持一致', () => {
+  assert.equal(defaultPreferences.backgroundStyle, 'solid');
+  assert.equal(defaultPreferences.mediaAmbientStyle, 'glow');
+  assert.equal(defaultPreferences.activityNotificationsEnabled, true);
+  assert.equal(defaultPreferences.calendarReminderActivityEnabled, true);
+  assert.equal(defaultPreferences.claudeCompletionEnabled, false);
+  const invalid = () => parsePreferences({ backgroundStyle: 'neon', mediaAmbientStyle: 'pulse', claudeCompletionEnabled: 'yes' });
+  assert.throws(invalid, /backgroundStyle/);
+  assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'pulse' }), /mediaAmbientStyle/);
+  assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'off', claudeCompletionEnabled: 'yes' }), /claudeCompletionEnabled/);
+  const missing = parsePreferences({});
+  assert.equal(missing.backgroundStyle, 'solid');
+  assert.equal(missing.mediaAmbientStyle, 'glow');
+  assert.equal(missing.claudeCompletionEnabled, false);
 });
 
 test('果冻强度逐级向内形变，磁吸和形变合成不会越过真实窗口', () => {

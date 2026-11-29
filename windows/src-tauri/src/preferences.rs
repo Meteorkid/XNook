@@ -5,13 +5,13 @@ pub fn validate(settings: &Value) -> Result<(), String> {
     for key in ["followPointer", "hideInFullscreen", "lyricsEnabled"] {
         if !settings[key].is_boolean() { return Err(format!("设置 {key} 必须为布尔值")); }
     }
-    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops"] {
+    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "activityNotificationsEnabled", "claudeCompletionEnabled", "calendarReminderActivityEnabled", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops"] {
         if object.get(key).is_some_and(|value| !value.is_boolean()) { return Err(format!("设置 {key} 必须为布尔值")); }
     }
     for (key, min, max, integer) in [("panelWidth",160.0,1200.0,false),("panelHeight",160.0,1000.0,false),("islandWidth",40.0,600.0,false),("islandHeight",8.0,120.0,false),("lyricsIslandWidth",60.0,800.0,false),("lyricsIslandHeight",10.0,160.0,false),("historyLimit",1.0,20.0,true),("hoverExitDelayMs",0.0,10000.0,true),("idleCollapseMs",0.0,600000.0,true),("tickerSpeed",1.0,200.0,false),("reminderLeadMinutes",0.0,1440.0,true)] {
         if object.get(key).is_some_and(|value| !value.as_f64().is_some_and(|n| n.is_finite() && n >= min && n <= max && (!integer || n.fract() == 0.0))) { return Err(format!("设置 {key} 超出允许范围")); }
     }
-    for (key, allowed) in [("appearance", vec!["dark","light","system"]),("language",vec!["auto","zh","en"]),("jellyIntensity",vec!["off","low","medium","high"]),("reminderSound",vec!["default","asterisk","exclamation"])] {
+    for (key, allowed) in [("appearance", vec!["dark","light","system"]),("backgroundStyle",vec!["solid","black","light","glass"]),("mediaAmbientStyle",vec!["off","glow","dynamicBlur"]),("language",vec!["auto","zh","en"]),("jellyIntensity",vec!["off","low","medium","high"]),("reminderSound",vec!["default","asterisk","exclamation"])] {
         if object.get(key).is_some_and(|value| !value.as_str().is_some_and(|text| allowed.contains(&text))) { return Err(format!("设置 {key} 的选项无效")); }
     }
     for key in ["quietHoursStart", "quietHoursEnd"] {

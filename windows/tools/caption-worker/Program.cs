@@ -184,7 +184,15 @@ namespace XNook.CaptionWorker
                 {
                     if (args.Result != null && !string.IsNullOrWhiteSpace(args.Result.Text))
                     {
-                        lock (phrases) phrases.Add(args.Result.Text.Trim());
+                        // 同一音频片段里 SAPI 可能反复吐出同一短句；只保留连续的
+                        // 不同片段，避免字幕行重复闪烁。Confidence 极低的结果
+                        // 通常来自噪声，直接丢弃，不把猜测当成会议内容。
+                        if (args.Result.Confidence < 0.12f) return;
+                        var phrase = args.Result.Text.Trim();
+                        lock (phrases)
+                        {
+                            if (phrases.Count == 0 || phrases[phrases.Count - 1] != phrase) phrases.Add(phrase);
+                        }
                     }
                 };
                 recognizer.RecognizeCompleted += (sender, args) =>

@@ -53,6 +53,14 @@ cd windows
 
 ### XNook NSIS
 
+### XNook 0.5.0
+
+- 版本升到 0.5.0 后重新构建、签名，安装包 4,385,744 字节，SHA-256 `5F96AE7F7B3C261DE5D7330290E24ABBA458C9DCAE071E844F8871C8BC418CEF`，签名状态仍为 `UnknownError`（本地自签名根证书不受信任）。
+- 隔离安装返回 0，文件版本 0.5.0；首次启动在隔离数据目录生成 `license.json`，进程响应；`uninstall.exe /S` 返回 0。
+- 0.4.5 的覆盖升级结果保留如下。
+
+### XNook 0.4.5
+
 - 0.4.4 安装到隔离目录 `D:\Temp\XNook-R1`，再用 0.4.5 覆盖安装；两次 `/S` 均返回 0，`xnook.exe` 的 `FileVersion` 从 0.4.4 变为 0.4.5。
 - 启动已安装的 `xnook.exe`，进程保持响应；`uninstall.exe /S` 返回 0，目录与卸载项被移除。
 - 当前 0.4.5 安装包：4,315,840 字节，SHA-256 `1CEEAEF0DB1214EFD82384F9A65DA50753CFCDAD1886831F51541E8EA46F95CC`，签名状态 `UnknownError`。

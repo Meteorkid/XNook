@@ -11,6 +11,7 @@ export interface UpdateStatus { currentVersion: string; latestVersion: string | 
 export interface ClaudeStatus { state: 'disabled' | 'starting' | 'listening' | 'failed'; lastError: string | null; port: number | null; hookAvailable: boolean; hookConfig: string | null }
 export interface CaptionStatus { state: 'idle' | 'starting' | 'running' | 'failed'; locale: 'zh-CN' | 'en-US' | string; message: string | null; lastError: string | null; startedAt: number | null; line: string | null; lineAt: number | null }
 export interface CaptionDevice { name: string; isDefault: boolean }
+export interface LicenseStatus { state: 'trial' | 'licensed' | 'expired' | 'invalid' | 'unconfigured' | 'error'; kind: 'trial' | 'perpetual' | 'licensed'; serial: number | null; flags: number; daysLeft: number; trialEndsAt: string; activatedAt: string | null; deviceId: string; enforcement: boolean; message: string }
 export interface IslandPreferences { swipeEnabled: boolean; sensitivity: 'low' | 'medium' | 'high'; startupDisplay: 'lastUsed' | 'xnook' | 'xisland' }
 export type TrayAction = 'settings' | 'checkUpdates';
 export const native = isTauri();
@@ -79,6 +80,8 @@ export const bridge = {
   captionStart: (locale: 'zh-CN' | 'en-US', device: string): Promise<CaptionStatus> => native
     ? invoke('caption_start', { locale, device: device || null }) : Promise.reject(new Error('实时字幕需要 Windows 客户端')),
   captionDevices: (): Promise<CaptionDevice[]> => native ? invoke('caption_devices') : Promise.resolve([]),
+  licenseStatus: (): Promise<LicenseStatus> => native ? invoke('license_status') : Promise.resolve({ state: 'unconfigured', kind: 'trial', serial: null, flags: 0, daysLeft: 0, trialEndsAt: '', activatedAt: null, deviceId: '', enforcement: false, message: '浏览器预览不读取授权状态' }),
+  activateLicense: (code: string): Promise<LicenseStatus> => native ? invoke('activate_license', { code }) : Promise.resolve(requireNative()),
   captionStop: (): Promise<CaptionStatus> => native
     ? invoke('caption_stop') : Promise.resolve({ state: 'idle', locale: 'zh-CN', message: null, lastError: null, startedAt: null, line: null, lineAt: null }),
   openUpdate: (): Promise<void> => native ? invoke('open_update_page') : Promise.resolve(requireNative()),

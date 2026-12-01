@@ -8,6 +8,7 @@ export interface Preferences {
   appearance: 'dark' | 'light' | 'system'; backgroundStyle: BackgroundStyle;
   mediaAmbientStyle: MediaAmbientStyle; language: 'auto' | 'zh' | 'en';
   panelWidth: number; panelHeight: number; islandWidth: number; islandHeight: number; lyricsIslandWidth: number; lyricsIslandHeight: number;
+  canvasPrimary: boolean;
   enabledWidgets: WidgetId[]; showHistory: boolean; historyLimit: number;
   hoverExpand: boolean; scrollExpand: boolean; hoverExitDelayMs: number; idleCollapseMs: number;
   reduceMotion: boolean; jellyIntensity: 'off' | 'low' | 'medium' | 'high'; magnetic: boolean; hideCursor: boolean;
@@ -21,7 +22,7 @@ export interface Preferences {
 }
 export const defaultPreferences: Preferences = {
   appearance: 'dark', backgroundStyle: 'solid', mediaAmbientStyle: 'glow', language: 'auto', panelWidth: 800, panelHeight: 590, islandWidth: 253, islandHeight: 40,
-  lyricsIslandWidth: 263, lyricsIslandHeight: 62, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
+  lyricsIslandWidth: 263, lyricsIslandHeight: 62, canvasPrimary: true, enabledWidgets: [...widgetIds], showHistory: true, historyLimit: 3,
   hoverExpand: false, scrollExpand: true, hoverExitDelayMs: 200, idleCollapseMs: 1000,
   reduceMotion: false, jellyIntensity: 'medium', magnetic: true, hideCursor: false, showTicker: true, tickerSpeed: 25, selectedGifId: null,
   showLiveCaptions: false, captionLanguage: 'auto', captionDevice: '',

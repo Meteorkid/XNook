@@ -99,14 +99,26 @@ test('新偏好默认值与非法枚举、缺失字段回退保持一致', () =>
   assert.equal(defaultPreferences.activityNotificationsEnabled, true);
   assert.equal(defaultPreferences.calendarReminderActivityEnabled, true);
   assert.equal(defaultPreferences.claudeCompletionEnabled, false);
+  assert.equal(defaultPreferences.canvasPrimary, true);
   const invalid = () => parsePreferences({ backgroundStyle: 'neon', mediaAmbientStyle: 'pulse', claudeCompletionEnabled: 'yes' });
   assert.throws(invalid, /backgroundStyle/);
   assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'pulse' }), /mediaAmbientStyle/);
   assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'off', claudeCompletionEnabled: 'yes' }), /claudeCompletionEnabled/);
+  assert.throws(() => parsePreferences({ canvasPrimary: 'yes' }), /canvasPrimary/);
+  assert.equal(parsePreferences({ canvasPrimary: false }).canvasPrimary, false);
   const missing = parsePreferences({});
   assert.equal(missing.backgroundStyle, 'solid');
   assert.equal(missing.mediaAmbientStyle, 'glow');
   assert.equal(missing.claudeCompletionEnabled, false);
+  assert.equal(missing.canvasPrimary, true);
+  const form = settingsView(emptyStore().settings, {swipeEnabled:true,sensitivity:'medium',startupDisplay:'lastUsed'}, [], null, false, true);
+  assert.match(form, /data-pref="canvasPrimary" type="checkbox"/);
+  const licensedForm = settingsView(emptyStore().settings, {swipeEnabled:true,sensitivity:'medium',startupDisplay:'lastUsed'}, [], null, false, true, null, [], {
+    state: 'trial', kind: 'trial', serial: null, flags: 0, daysLeft: 14, trialEndsAt: '2026-12-15T00:00:00Z',
+    activatedAt: null, deviceId: 'abc123', enforcement: false, message: '试用剩余 14 天',
+  });
+  assert.match(licensedForm, /data-license-state="trial"/);
+  assert.match(licensedForm, /data-action="license-activate"/);
 });
 
 test('果冻强度逐级向内形变，磁吸和形变合成不会越过真实窗口', () => {

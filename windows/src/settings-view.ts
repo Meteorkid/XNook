@@ -1,11 +1,17 @@
 import type { Settings } from './domain';
-import type { GifInfo, IslandPreferences, UpdateStatus, CaptionDevice } from './bridge';
+import type { GifInfo, IslandPreferences, UpdateStatus, CaptionDevice, LicenseStatus } from './bridge';
 import { t } from './i18n';
 import { layoutPresets } from './layout';
 import { widgetIds, type SavedLayout, type WidgetId } from './preferences';
 const escape = (value: unknown): string => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]!);
-export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null, captionDevices: CaptionDevice[] = []): string {
+const dateTime = (value: string): string => { const date = new Date(value); return Number.isNaN(date.valueOf()) ? '—' : date.toLocaleString(); };
+export function settingsView(settings: Settings, shared: IslandPreferences, gifs: GifInfo[], update: UpdateStatus | null, blocked: boolean, sharedReady: boolean, backupPath: string | null = null, captionDevices: CaptionDevice[] = [], license: LicenseStatus | null = null): string {
   const disabled = blocked ? ' disabled' : '';
+  const licenseLabel = license ? ({
+    trial: t('试用中','Trial'), licensed: t('已授权','Licensed'), expired: t('试用已到期','Trial expired'),
+    invalid: t('授权异常','License error'), unconfigured: t('开发版','Development build'), error: t('授权状态不可读','License state unavailable'),
+  } as Record<string, string>)[license.state] || license.state : t('读取中','Loading');
+  const licenseCard = license ? `<div class="license-card" data-license-state="${license.state}"><div class="license-status"><span class="license-badge">${licenseLabel}</span><b>${escape(license.serial === null ? '' : `XN-${String(license.serial).padStart(6, '0')}`)}</b><small>${escape(license.message)}</small></div><div class="license-meta"><span>${t('设备','Device')} <code>${escape(license.deviceId || '—')}</code></span>${license.trialEndsAt ? `<span>${t('试用截止','Trial ends')} ${dateTime(license.trialEndsAt)}</span>` : ''}${license.enforcement ? `<span class="license-enforce">${t('此构建启用到期阻断','Enforcement enabled in this build')}</span>` : ''}</div>${license.state === 'unconfigured' ? `<p class="hint">${t('开发包未注入 XNOOK_LICENSE_PUBLIC_KEY；正式构建才会校验邀请码。','This development build has no XNOOK_LICENSE_PUBLIC_KEY; release builds verify invitation codes.')}</p>` : `<div class="license-activate"><input id="license-code" maxlength="256" autocomplete="off" spellcheck="false" placeholder="${t('XNK1-… 邀请码','XNK1-… invitation code')}" aria-label="${t('授权码','License code')}"${disabled}><button class="subtle" data-action="license-activate"${disabled}>${license.state === 'licensed' ? t('更换','Replace') : t('激活','Activate')}</button></div>`}</div>` : `<p class="hint">${t('正在读取本机授权状态…','Reading local license state…')}</p>`;
   const row = (label: string, english: string, control: string, help = '') => `<label class="setting"><span><b>${t(label, english)}</b>${help ? `<small>${help}</small>` : ''}</span>${control}</label>`;
   const check = (key: keyof Settings, label: string, english: string, help = '') => row(label, english, `<input id="setting-${key}" data-pref="${key}" type="checkbox" ${settings[key] ? 'checked' : ''}${disabled}>`, help);
   const number = (key: keyof Settings, label: string, english: string, min: number, max: number, step = 1) => row(label, english, `<input class="setting-number" data-pref="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${settings[key]}"${disabled}>`);
@@ -52,7 +58,8 @@ export function settingsView(settings: Settings, shared: IslandPreferences, gifs
     + section('窗口尺寸','Window dimensions', number('islandWidth','药丸宽度','Island width',40,600) + number('islandHeight','药丸高度','Island height',8,120)
       + number('lyricsIslandWidth','歌词药丸宽度','Ticker island width',60,800) + number('lyricsIslandHeight','歌词药丸高度','Ticker island height',10,160)
       + number('panelWidth','面板宽度','Panel width',160,1200) + number('panelHeight','面板最大高度','Maximum panel height',160,1000))
-    + section('面板布局','Panel layout', layoutEditor(settings.enabledWidgets as WidgetId[], settings.savedLayouts || []))
+    + section('授权与试用','License and trial', licenseCard)
+    + section('面板布局','Panel layout', check('canvasPrimary','画布作为主面板','Use canvas as the main panel',t('默认开启；关闭后回到“概览卡片”旧首页。画布仍是独立工具页。','On by default; turning it off restores the classic overview home. The canvas remains available as its own page.')) + layoutEditor(settings.enabledWidgets as WidgetId[], settings.savedLayouts || []))
     + section('全局快捷键','Global shortcut', `<div class="shortcut-row"><span class="shortcut-value${settings.globalShortcut ? '' : ' is-empty'}" id="shortcut-value">${settings.globalShortcut ? escape(settings.globalShortcut) : t('未设置','Not set')}</span><button class="subtle" data-action="shortcut-record">${t('录制','Record')}</button><button class="text-button" data-action="shortcut-clear" ${settings.globalShortcut ? '' : 'disabled'}>${t('清除','Clear')}</button></div><p class="hint">${t('任意应用中展开/收起面板；组合键必须包含 Ctrl、Alt 或 Win。','Toggle the panel from any app; the combination must include Ctrl, Alt or Win.')}</p>`)
     + section('面板与交互','Panel and interaction', check('showHistory','显示任务历史','Show focus history') + number('historyLimit','历史显示条数','History entries',1,20)
       + check('activityNotificationsEnabled','显示短提示','Show brief activity notices',t('Claude Code 完成、日历提醒与任务截止会在收起胶囊中短暂显示','Claude Code completions, calendar reminders and task deadlines appear briefly in the collapsed island'))

@@ -2,6 +2,18 @@
 
 XNook 的独立 Windows 客户端，沿用媒体、日历、笔记、文件架与 NookFlow 工作流，并与当前 Windows X Island 双向联动切换。
 
+## 0.5.0 画布主面板、日历订阅与授权基座
+
+- 画布主面板：`canvasPrimary` 默认开启，启动直接进入画布；概览卡片退为可选旧首页，画布内当前任务模块可直接开始任务。Ctrl+0 / Escape 的“回家”目标会跟随该偏好。
+- 日历：新增 HTTPS ICS 订阅。只允许 443 端口、拒绝本机/私网解析、不跟随重定向、5 MiB 上限、20 秒超时，内容仍走现有 VCALENDAR 校验与刷新调度；本地 `.ics` 行为不变。
+- 字幕：SAPI 结果增加 0.12 置信度下限和连续重复片段抑制，减少噪声与字幕闪烁；仍未更换为 mac 的 SpeechAnalyzer/多证据链，中文准确率仍是部分对齐。
+- 授权：新增 14 天本地试用与 `XNK1` Ed25519 邀请码离线校验，设置页可查看设备标识、试用截止与激活；`XNOOK_LICENSE_ENFORCE=1` 且注入公钥的构建会在到期后阻断主界面。详见 `docs/licensing/windows-client.md`。
+- 可访问性：补充高对比度、强制色模式与 select 焦点环；仍未做 Windows UI Automation 专项审计。
+- 性能预算：新增 `scripts/perf-budget.ps1`，0.5.0 实测启动 93 ms、主进程 33.4 MiB、安装包 4.18 MiB、前端包体 325.3 KiB；预算与复现见 `docs/windows-performance-budget.md`。
+- 工程质量：前端 171 项测试（新增画布主面板与授权卡断言）、原生 110 项测试、TypeScript、Vite、Clippy 全通过；字幕 worker 0 警告构建。
+- 隔离验证：0.5.0 可静默安装到 `D:\Temp\XNook-050`，`FileVersion/ProductVersion=0.5.0`，首次启动在隔离数据目录生成 `license.json`，卸载 exit 0；最终安装包 4,385,744 字节，SHA-256 `5F96AE7F7B3C261DE5D7330290E24ABBA458C9DCAE071E844F8871C8BC418CEF`，本地自签名 `UnknownError`。
+- 仍未对齐：Windows Calendar / Outlook 账户的 `AppointmentStore` 直连需要 MSIX 包身份与受限 appointments 能力，当前 NSIS 不满足；已用 HTTPS ICS 订阅作为可用替代。服务端设备名额/续费/撤销/解绑、DPAPI 授权存储和正式代码签名仍未完成。
+
 ## 0.4.5 可信发布加固
 
 - 版本从 0.4.4 升到 0.4.5；联动协议与入口门控行为不变。
@@ -148,7 +160,7 @@ cargo test --manifest-path crates/island-link/Cargo.toml
 
 ## 约定
 
-- 日历使用用户选择的本地 `.ics` 文件，支持手动和自动刷新；不连接未配置的 Microsoft/Google 账号。ICS 的 VTODO 尚未实现。
+- 日历使用用户选择的本地 `.ics` 文件或账户发布的 HTTPS ICS 订阅，支持手动和自动刷新；不连接未配置的 Microsoft/Google 账号，也不调用需要 MSIX 身份的 `AppointmentStore`。ICS 的 VTODO 尚未实现。
 - 日历提醒使用声音，不显示系统通知横幅，也不会唤醒休眠中的电脑；勿扰期间跳过提醒。
 - 音乐从 Windows 系统媒体会话读取；不同播放器提供的控制与进度能力可能不同。
 - 歌词成功结果可在磁盘缓存 30 天，真实空结果短缓存 5 分钟；网络错误不当作无歌词缓存。

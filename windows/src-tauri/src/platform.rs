@@ -23,7 +23,14 @@ pub fn play_sound(sound: &str) -> Result<(), String> {
     #[cfg(not(windows))] { Err("Windows 提示音只能在 Windows 客户端播放".into()) }
 }
 pub fn open_calendar(path: Option<&str>) -> Result<(), String> {
-    if let Some(path) = path { crate::files::read_calendar(path)?; return crate::files::open_file(path, false); }
+    if let Some(path) = path {
+        if path.starts_with("https://") {
+            crate::calendar_remote::validate_url(path)?;
+            #[cfg(windows)] { return win::shell_open(path); }
+            #[cfg(not(windows))] { return Err("打开日历订阅仅在 Windows 客户端提供".into()); }
+        }
+        crate::files::read_calendar(path)?; return crate::files::open_file(path, false);
+    }
     #[cfg(windows)] { win::shell_open("outlookcal:").map_err(|error|format!("系统没有可用的日历入口，请选择 ICS 原件打开：{error}")) }
     #[cfg(not(windows))] { Err("系统日历入口仅在 Windows 客户端提供".into()) }
 }

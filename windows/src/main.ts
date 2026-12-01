@@ -1,7 +1,7 @@
 import './styles.css';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { listen } from '@tauri-apps/api/event';
-import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus, type ClaudeStatus, type CaptionStatus, type CaptionDevice } from './bridge';
+import { bridge, native, type CalendarFile, type PeerStatus, type GifInfo, type IslandPreferences, type UpdateStatus, type ClaudeStatus, type CaptionStatus, type CaptionDevice, type LicenseStatus } from './bridge';
 import { captionLineIsFresh, captionLineVisible, captionStatusLabel, resolveCaptionLocale } from './caption';
 import { addFiles, deleteNote, emptyStore, endSession, historyPage, linkFiles, linkNote, newNote, noteTitle, openLinkedNote, refreshLinkedNote, resumeSession, searchNotes, startSession, undoDeleteNote, type Note, type FlowSession, type Settings, type CalendarSource } from './domain';
 import { StoreController } from './storage';
@@ -106,6 +106,9 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined, composing = false, mou
 let gifs: GifInfo[] = [], gifData = '', gifStill = '', gifGeneration = 0;
 let sharedPreferences: IslandPreferences = { swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }, sharedReady = false;
 let updateStatus: UpdateStatus | null = null;
+let licenseStatus: LicenseStatus | null = null;
+let licenseBlocked = false;
+let licenseStatusError = '';
 let nextAutomaticUpdate = 0, automaticUpdateBusy = false;
 let lastBackupPath: string | null = null;
 let pointerInside = false, expandedByHover = false, hoverEnteredAt = 0, dropActive = false, fileDragging = false, nativeDialog = false;
@@ -135,7 +138,11 @@ const reduceMotion = (): boolean => store().settings.reduceMotion || reducedMedi
 const captionVisible = (): boolean => captionLineVisible(store().settings.showLiveCaptions, captionStatus);
 const tickerVisible = (): boolean => activityVisible() || captionVisible() || (media.available && media.playing && (store().settings.showTicker || store().settings.lyricsEnabled));
 const activityVisible = (): boolean => !expanded && !!activities.current && store().settings.activityNotificationsEnabled;
-const visibleWidgets = (): View[] => ['overview', 'canvas', ...store().settings.enabledWidgets, 'flow'];
+const visibleWidgets = (): View[] => store().settings.canvasPrimary
+  ? ['canvas', ...store().settings.enabledWidgets, 'flow']
+  : ['overview', 'canvas', ...store().settings.enabledWidgets, 'flow'];
+const viewTitle = (item: View): string => item === 'canvas' && store().settings.canvasPrimary
+  ? t('主页','Home') : t(labels[item]);
 function activeTicker(): string {
   if (activityVisible() && activities.current) return activities.current.title;
   if (store().settings.lyricsEnabled) {
@@ -374,8 +381,18 @@ function empty(title: string, detail: string, action = ''): string {
 function button(action: string, label: string, symbol = '', className = '', attrs = '', userLabel = false): string {
   return html`<button type="button" data-action="${action}" class="${className}" ${attrs}>${symbol ? icon(symbol) : ''}${userLabel ? label : t(label)}</button>`;
 }
+function renderLicenseGate(): string {
+  const status = licenseStatus;
+  return html`<section class="license-gate" aria-label="${t('授权到期','License required')}"><div class="license-gate-card"><span class="license-badge">${t('需要授权','License required')}</span><h1>${t('试用已结束','Your trial has ended')}</h1><p>${escape(status?.message || t('请输入授权码继续使用 XNook。','Enter a license code to continue using XNook.'))}</p><div class="license-activate"><input id="license-code" maxlength="256" autocomplete="off" spellcheck="false" placeholder="XNK1-…" aria-label="${t('授权码','License code')}"><button class="primary" data-action="license-activate">${t('激活','Activate')}</button></div><small>${t('设备','Device')} <code>${escape(status?.deviceId || '—')}</code></small></div></section>`;
+}
 function render(): void {
   closeContextMenu(false);
+  if (licenseBlocked && licenseStatus) {
+    expanded = true; root.className = 'expanded'; root.dataset.view = 'settings';
+    root.innerHTML = renderLicenseGate();
+    mounted = true;
+    return;
+  }
   const oldScroll = root.dataset.view === view ? document.querySelector('#content')?.scrollTop || 0 : 0;
   mounted = true;
   applyVisualPreferences(); root.dataset.view = view;
@@ -391,8 +408,8 @@ function render(): void {
     </div>
     <div class="pill-ticker" ${!expanded && tickerVisible() ? '' : 'hidden'}><span id="pill-ticker-text">${escape(activeTicker())}</span></div>
     <div class="panel" ${expanded ? '' : 'hidden'}>
-      <header><div class="brand"><span class="brand-mark">${icon('overview')}</span><b>Nook</b></div>
-      <nav aria-label="工具导航"><select id="compact-nav" aria-label="${t('选择工具','Choose tool')}">${[...new Set([...visibleWidgets(),view])].map(item=>html`<option value="${item}" ${view===item?'selected':''}>${t(labels[item])}</option>`).join('')}</select>${[...new Set([...visibleWidgets(), ...(view !== 'settings' ? [view] : [])])].map(v => button(`view:${v}`, t(labels[v]), v, view === v ? 'nav-button active' : 'nav-button', `aria-current="${view === v ? 'page' : 'false'}"`)).join('')}</nav>
+      <header><div class="brand"><span class="brand-mark">${icon(store().settings.canvasPrimary ? 'canvas' : 'overview')}</span><b>Nook</b></div>
+      <nav aria-label="工具导航"><select id="compact-nav" aria-label="${t('选择工具','Choose tool')}">${[...new Set([...visibleWidgets(),view])].map(item=>html`<option value="${item}" ${view===item?'selected':''}>${viewTitle(item)}</option>`).join('')}</select>${[...new Set([...visibleWidgets(), ...(view !== 'settings' ? [view] : [])])].map(v => button(`view:${v}`, viewTitle(v), v, view === v ? 'nav-button active' : 'nav-button', `aria-current="${view === v ? 'page' : 'false'}"`)).join('')}</nav>
       <span class="header-spacer" id="drag-handle" title="拖动窗口"></span>
       ${button('switch', '', 'link', 'icon-button peer-button', html`aria-label="切换到 XIsland" aria-describedby="peer-detail" title="${escape(peerActionDetail(peer))}" ${switching || !canSwitchPeer(peer) ? 'disabled' : ''}`)}
       ${button('view:settings', '', 'settings', 'icon-button', html`aria-label="打开设置"`)}${button('collapse', '', 'close', 'icon-button', html`aria-label="收起面板"`)}</header>
@@ -471,7 +488,7 @@ function renderCanvasModuleBody(id: CanvasModuleId): string {
   }
   if (id === 'currentTask') {
     const session = store().activeSession;
-    if (!session) return renderStartForm(true);
+    if (!session) return html`<div class="canvas-session canvas-start">${renderStartForm(true)}</div>`;
     return html`<article class="canvas-session"><span class="card-label">${t('进行中','In progress')}</span><strong>${escape(session.title)}</strong><small><span data-elapsed></span></small>${session.scheduledEndAt ? html`<small>${t('计划结束 ','Ends ')}${dateTime(session.scheduledEndAt)}</small>` : ''}<div class="canvas-actions">${button('flow-end', t('结束任务','End task'), 'check', 'subtle', editDisabled())}${button('view:flow', t('打开 NookFlow','Open NookFlow'), 'arrow', 'text-button')}</div></article>`;
   }
   const items = historyPage(store().history, 0, Math.min(3, Math.max(1, store().settings.historyLimit))).items;
@@ -499,7 +516,7 @@ function renderCanvasLibrary(layout: CanvasLayout): string {
 function renderCanvas(): string {
   const layout = canvasCurrentLayout();
   const visible = layout.items.filter(item => item.isVisible).sort((left, right) => left.row - right.row || left.column - right.column || left.id.localeCompare(right.id));
-  return html`<div class="canvas-page" data-canvas-page><div class="widget-header canvas-page-head">${icon('canvas')}<b>${t('画布','Canvas')}</b><span class="grow"></span><span class="count-label">${visible.length} ${t('个组件','modules')}</span>${canvasEditing ? '' : button('canvas-edit', t('编辑布局','Edit layout'), 'settings', 'subtle')}${button('canvas-library-open', t('布局方案…','Layouts…'), '','text-button')}</div><p class="hint">${t('12 列自由画布：拖动、缩放并保存为布局方案。','A free 12-column canvas: move, resize and save layouts.')}</p>
+  return html`<div class="canvas-page" data-canvas-page><div class="widget-header canvas-page-head">${icon('canvas')}<b>${store().settings.canvasPrimary ? t('主页','Home') : t('画布','Canvas')}</b><span class="grow"></span><span class="count-label">${visible.length} ${t('个组件','modules')}</span>${canvasEditing ? '' : button('canvas-edit', t('编辑布局','Edit layout'), 'settings', 'subtle')}${button('canvas-library-open', t('布局方案…','Layouts…'), '','text-button')}</div><p class="hint">${store().settings.canvasPrimary ? t('画布就是主面板：拖动、缩放并保存布局方案，详细工具从模块标题进入。','The canvas is the main panel: move, resize and save layouts; open full tools from module headers.') : t('12 列自由画布：拖动、缩放并保存为布局方案。','A free 12-column canvas: move, resize and save layouts.')}</p>
     ${canvasEditing ? renderCanvasToolbar(layout) : ''}${canvasLibraryOpen ? renderCanvasLibrary(layout) : ''}
     ${visible.length ? html`<div class="canvas-grid" data-canvas-grid>${visible.map(item => html`<section class="canvas-module${item.id === 'media' ? ' ambient-surface' : ''}${canvasEditing ? ' is-editing' : ''}${canvasEditing && canvasSelected === item.id ? ' is-selected' : ''}" data-module="${item.id}"${item.id === 'media' ? ' data-media-ambient' : ''} style="${canvasGridStyle(item)}">${canvasModuleHeader(item, canvasEditing)}<div class="canvas-module-body">${renderCanvasModuleBody(item.id)}</div>${canvasEditing ? html`<button class="canvas-resize" data-canvas-resize="${item.id}" aria-label="${t('调整 ','Resize ')}${t(canvasModuleMeta[item.id].label, canvasModuleMeta[item.id].labelEn)}"></button>` : ''}</section>`).join('')}</div>` : html`<div class="empty">${icon('canvas')}<strong>${t('画布上没有模块','No modules on the canvas')}</strong>${button('canvas-default', t('恢复默认布局','Restore default layout'),'','primary')}</div>`}</div>`;
 }
@@ -552,10 +569,12 @@ function renderLyrics(): string {
 function renderCalendar(): string {
   const days = visibleDates(month), items = eventsForDay(events,new Date(`${selectedDay}T12:00:00`));
   return html`<div class="widget-header">${icon('calendar')}<b>${t('日历')}</b><span class="grow"></span>${button('calendar-default',t('打开日历'),'','text-button')}${button('calendar-import',t('导入 .ics'),'plus','subtle',editDisabled())}</div><input id="ics-input" type="file" accept=".ics,text/calendar" hidden>
+    <div class="calendar-subscribe"><input id="calendar-url" type="url" autocomplete="off" spellcheck="false" placeholder="${t('https://…/calendar.ics（账户发布的订阅地址）','https://…/calendar.ics (published account feed)')}" aria-label="${t('日历订阅地址','Calendar subscription URL')}"${editDisabled()}><button class="subtle" data-action="calendar-url-subscribe"${editDisabled()}>${t('订阅','Subscribe')}</button></div>
+    <p class="hint calendar-subscribe-hint">${t('只接受 HTTPS 地址，不跟随重定向；Windows Calendar/Outlook 账户可在网页端发布 ICS 后把最终地址粘贴到这里。','HTTPS only, no redirects; publish an ICS feed from Windows Calendar/Outlook on the web, then paste its final URL here.')}</p>
     <div class="calendar-layout"><div class="month-panel"><div class="month-heading">${button('month:-1','‹','','icon-button',html`aria-label="上个月"`)}<b>${month.toLocaleDateString(locale(),{year:'numeric',month:'long'})}</b>${button('month:1','›','','icon-button',html`aria-label="下个月"`)}</div><div class="calendar-grid">${(language()==='zh' ? ['一','二','三','四','五','六','日'] : ['M','T','W','T','F','S','S']).map(day=>html`<small>${day}</small>`).join('')}${days.map(date=>html`<button data-action="day:${dayKey(date)}" aria-label="${dayKey(date)}" aria-pressed="${dayKey(date)===selectedDay}" class="day ${date.getMonth()!==month.getMonth() ? 'outside' : ''} ${dayKey(date)===selectedDay ? 'selected' : ''} ${dayKey(date)===dayKey(new Date()) ? 'today-day' : ''}">${date.getDate()}${eventsForDay(events,date).length ? '<i></i>' : ''}</button>`).join('')}</div>${button('calendar-today',t('回到今天'),'','text-button')}</div>
     <div class="agenda"><div class="agenda-date"><b>${formatAgendaDate(selectedDay)}</b><span class="agenda-weekday">${formatAgendaWeekday(selectedDay)}</span></div>${items.length ? items.map(event=>renderEvent(event)).join('') : html`<div class="agenda-empty">这一天还没有日程<br><span>给自己一点自由的时间。</span></div>`}</div></div>
     ${calendarErrors.map(error=>html`<p class="inline-error">${escape(error)}</p>`).join('')}${calendarWarnings.map(warning=>html`<p class="hint">${escape(warning)}</p>`).join('')}
-    <div class="source-list">${store().calendars.map(source=>html`<div><span>${icon('calendar')}${escape(source.name)}<small>${dateTime(source.importedAt)} 导入</small></span>${button('calendar-refresh',t('刷新'),'','text-button',`data-id="${escape(source.id)}"${editDisabled()}`)}${button('calendar-open',t('打开'),'','text-button',`data-id="${escape(source.id)}"`)}${button('calendar-remove',t('移除'),'','text-button danger',`data-id="${escape(source.id)}"${editDisabled()}`)}</div>`).join('')}</div>${!store().calendars.length ? html`<p class="hint">只读取你选择的本地 .ics 文件；重新导入同一路径会更新日程。</p>` : ''}`;
+    <div class="source-list">${store().calendars.map(source=>html`<div><span>${icon('calendar')}${escape(source.name)}<small>${source.path.startsWith('https://') ? t('HTTPS 订阅','HTTPS subscription') : `${dateTime(source.importedAt)} ${t('导入','imported')}`}</small></span>${button('calendar-refresh',t('刷新'),'','text-button',`data-id="${escape(source.id)}"${editDisabled()}`)}${button('calendar-open',t('打开'),'','text-button',`data-id="${escape(source.id)}"`)}${button('calendar-remove',t('移除'),'','text-button danger',`data-id="${escape(source.id)}"${editDisabled()}`)}</div>`).join('')}</div>${!store().calendars.length ? html`<p class="hint">${t('读取本地 .ics，或订阅账户发布的 HTTPS ICS 地址；重新导入同一地址会更新日程。','Read a local .ics file, or subscribe to an HTTPS ICS feed published by your account; re-importing the same address updates events.')}</p>` : ''}`;
 }
 function renderNotes(): string {
   const filtered = searchNotes(store().notes, search), note = store().notes.find(n => n.id === selectedNote);
@@ -616,7 +635,7 @@ function renderFlow(): string {
   return title + (store().activeSession ? renderSession(store().activeSession!,true) : renderStartForm()) + (store().settings.showHistory ? renderRecentHistory() : button('flow-history',t('全部历史','All history'),'arrow','text-button'));
 }
 function renderSettings(): string {
-  return settingsView(store().settings, sharedPreferences, gifs, updateStatus, storage.blocked, sharedReady, lastBackupPath, captionDevices);
+  return settingsView(store().settings, sharedPreferences, gifs, updateStatus, storage.blocked, sharedReady, lastBackupPath, captionDevices, licenseStatus);
 }
 
 function calendarRange(): { from: Date; to: Date } {
@@ -981,6 +1000,17 @@ async function action(name: string, element: HTMLElement): Promise<void> {
       render(); await persist();
     }); return;
   }
+  if (name === 'license-activate') {
+    if (!native) throw new Error(t('授权只能在 Windows 客户端激活','Licenses can only be activated in the Windows client'));
+    const input = document.querySelector<HTMLInputElement>('#license-code');
+    const code = input?.value.trim() || '';
+    if (!code) throw new Error(t('请输入 XNK1 授权码','Enter an XNK1 license code'));
+    licenseStatus = await bridge.activateLicense(code);
+    licenseBlocked = !!licenseStatus.enforcement && (licenseStatus.state === 'expired' || licenseStatus.state === 'invalid');
+    toast(licenseStatus.state === 'licensed' ? t('授权已激活','License activated') : licenseStatus.message);
+    render();
+    return;
+  }
   if (name === 'gif-import') {
     nativeDialog = true;
     try { const gif = await bridge.importGif(); ensureEditing(); if (gif) { await setPreference('selectedGifId', gif.id); await refreshGifs(); if (view === 'settings') render(); } }
@@ -991,6 +1021,15 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     await confirmAction(t('删除所选 GIF？','Delete selected GIF?'), t('只删除 XNook 保存的副本，不删除导入来源。','Only the XNook copy is removed; the original remains.'), async () => {
       await bridge.deleteGif(id); await setPreference('selectedGifId', null); await refreshGifs(); if (view === 'settings') render();
     }); return;
+  }
+  if (name === 'calendar-url-subscribe') {
+    if (!native) throw new Error(t('日历订阅需要 Windows 客户端','Calendar subscriptions require the Windows client'));
+    const input = document.querySelector<HTMLInputElement>('#calendar-url');
+    const url = input?.value.trim() || '';
+    if (!/^https:\/\/.+/i.test(url)) throw new Error(t('请输入完整的 HTTPS 日历订阅地址','Enter a complete HTTPS calendar feed URL'));
+    const file = await bridge.refreshCalendar(url);
+    await importCalendar(file);
+    return;
   }
   if (name === 'calendar-import') {
     if (native) { const file = await nativePicker(bridge.calendar); if (file) await importCalendar(file); }
@@ -1278,9 +1317,11 @@ document.addEventListener('keydown', event => {
     altKey: event.altKey, shiftKey: event.shiftKey, repeat: event.repeat, isComposing: event.isComposing || composing }, expanded);
   if (!shortcut) return;
   event.preventDefault();
-  if (shortcut === 'escape') void perform(() => { if (view==='flow' && selectedHistory) { selectedHistory=null; render(); } else if (view==='flow' && allHistory) { allHistory=false; render(); } else return view === 'overview' ? action('collapse', root) : selectView('overview'); });
+  const homeView: View = store().settings.canvasPrimary ? 'canvas' : 'overview';
+  if (shortcut === 'escape') void perform(() => { if (view==='flow' && selectedHistory) { selectedHistory=null; render(); } else if (view==='flow' && allHistory) { allHistory=false; render(); } else return view === homeView ? action('collapse', root) : selectView(homeView); });
   else if (shortcut === 'save') { if (!storage.blocked) void perform(persist); }
   else if (shortcut === 'new-note') void perform(() => action('note-new', root));
+  else if (shortcut === 'overview') void perform(() => selectView(homeView));
   else if (visibleWidgets().includes(shortcut)) void perform(() => selectView(shortcut));
 });
 document.addEventListener('keydown', event => {
@@ -1746,7 +1787,12 @@ async function normalizeZoom(): Promise<void> {
 
 async function init(): Promise<void> {
   await storage.load();
+  view = store().settings.canvasPrimary ? 'canvas' : 'overview';
   await normalizeZoom();
+  try { licenseStatus = await bridge.licenseStatus(); licenseStatusError = ''; }
+  catch (error) { licenseStatusError = String(error); }
+  licenseBlocked = !!licenseStatus?.enforcement && (licenseStatus.state === 'expired' || licenseStatus.state === 'invalid');
+  if (licenseStatusError) toast(t('授权状态读取失败：','License state unavailable: ') + licenseStatusError);
   let loginError: unknown = null;
   if (native && !storage.blocked) {
     try { store().settings.launchAtLogin = await bridge.getLogin(); }

@@ -1,5 +1,7 @@
 pub mod files;
 pub mod canvas;
+pub mod calendar_remote;
+pub mod license;
 pub mod preferences;
 pub mod gifs;
 pub mod platform;

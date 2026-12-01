@@ -15,6 +15,7 @@ struct DesktopState {
     lyrics: LyricsClient,
     gifs: Arc<GifLibrary>,
     updates: UpdateService,
+    license: crate::license::LicenseManager,
     claude: crate::claude::ClaudeService,
     caption: crate::caption::CaptionService,
     pinned: Mutex<bool>,
@@ -160,6 +161,18 @@ async fn open_calendar(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 }
 #[tauri::command]
 fn play_reminder_sound(window: tauri::WebviewWindow, sound: String) -> Result<(), String> { owner(&window)?; platform::play_sound(&sound) }
+
+#[tauri::command]
+fn license_status(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.status()
+}
+
+#[tauri::command]
+fn activate_license(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, code: String) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?;
+    if code.len() > 256 { return Err("授权码过长".into()); }
+    state.license.activate(&code)
+}
 
 #[tauri::command]
 async fn open_media_player(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, source_id:String, session_token:String) -> Result<(), String> { owner(&window)?; state.media.open_player(&source_id,&session_token).await }
@@ -311,6 +324,9 @@ async fn pick_calendar(window: tauri::WebviewWindow, app: tauri::AppHandle) -> R
 #[tauri::command]
 async fn read_calendar(window: tauri::WebviewWindow, path: String) -> Result<CalendarFile, String> {
     owner(&window)?;
+    if path.starts_with("https://") {
+        return crate::calendar_remote::read(&path).await;
+    }
     tauri::async_runtime::spawn_blocking(move || files::read_calendar(&path)).await.map_err(|error| error.to_string())?
 }
 
@@ -451,7 +467,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![read_store, write_store, resize_island, configure_window, focus_input, drag_island,
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
             lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
-            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, open_media_player,
+            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, license_status, activate_license, open_media_player,
             check_updates, open_update_page, download_update, install_update, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
             caption_start, caption_devices, caption_stop, caption_status])
         .on_window_event(|window, event| {
@@ -473,7 +489,7 @@ pub fn run() {
             let claude = crate::claude::ClaudeService::new(data.clone(), app.handle().clone());
             let caption = crate::caption::CaptionService::new();
             app.manage(DesktopState { store: Arc::new(Store::new(data.join("store.json"))), window: Mutex::new(controller), media: MediaService::default(),
-                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data).map_err(std::io::Error::other)?, claude, caption, pinned: Mutex::new(false), background: Mutex::new(String::new()), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
+                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data.clone()).map_err(std::io::Error::other)?, license: crate::license::LicenseManager::new(data), claude, caption, pinned: Mutex::new(false), background: Mutex::new(String::new()), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
             use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder};
             let show = MenuItem::with_id(app, "show", "显示 XNook", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;

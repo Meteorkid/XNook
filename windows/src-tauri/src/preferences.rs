@@ -5,7 +5,7 @@ pub fn validate(settings: &Value) -> Result<(), String> {
     for key in ["followPointer", "hideInFullscreen", "lyricsEnabled"] {
         if !settings[key].is_boolean() { return Err(format!("设置 {key} 必须为布尔值")); }
     }
-    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "activityNotificationsEnabled", "claudeCompletionEnabled", "calendarReminderActivityEnabled", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops", "showLiveCaptions"] {
+    for key in ["showHistory", "hoverExpand", "scrollExpand", "reduceMotion", "magnetic", "hideCursor", "showTicker", "activityNotificationsEnabled", "claudeCompletionEnabled", "calendarReminderActivityEnabled", "reminderEnabled", "quietHoursEnabled", "autoRefreshCalendars", "autoCheckUpdates", "launchAtLogin", "visibleOnAllDesktops", "showLiveCaptions", "canvasPrimary"] {
         if object.get(key).is_some_and(|value| !value.is_boolean()) { return Err(format!("设置 {key} 必须为布尔值")); }
     }
     for (key, min, max, integer) in [("panelWidth",160.0,1200.0,false),("panelHeight",160.0,1000.0,false),("islandWidth",40.0,600.0,false),("islandHeight",8.0,120.0,false),("lyricsIslandWidth",60.0,800.0,false),("lyricsIslandHeight",10.0,160.0,false),("historyLimit",1.0,20.0,true),("hoverExitDelayMs",0.0,10000.0,true),("idleCollapseMs",0.0,600000.0,true),("tickerSpeed",1.0,200.0,false),("reminderLeadMinutes",0.0,1440.0,true)] {
@@ -64,10 +64,11 @@ mod tests {
         let mut value = old(); assert!(validate(&value).is_ok());
         value["appearance"] = "system".into(); value["panelWidth"] = 1200.into(); value["idleCollapseMs"] = 0.into(); value["enabledWidgets"] = serde_json::json!([]); value["quietHoursStart"] = "23:59".into();
         value["showLiveCaptions"] = true.into(); value["captionLanguage"] = "zh-CN".into(); value["captionDevice"] = "扬声器 (Steam Streaming Speakers)".into();
+        value["canvasPrimary"] = true.into();
         assert!(validate(&value).is_ok());
     }
     #[test] fn new_settings_reject_wrong_types_ranges_and_duplicate_widgets() {
-        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!("")),("globalShortcut",serde_json::json!(42)),("showLiveCaptions",serde_json::json!("yes")),("captionLanguage",serde_json::json!("ja-JP")),("captionDevice",serde_json::json!("设备\n注入"))] {
+        for (key, invalid) in [("launchAtLogin",serde_json::json!("true")),("panelWidth",serde_json::json!(159)),("historyLimit",serde_json::json!(1.5)),("appearance",serde_json::json!("blue")),("quietHoursEnd",serde_json::json!("24:00")),("enabledWidgets",serde_json::json!(["media","media"])),("selectedGifId",serde_json::json!("")),("globalShortcut",serde_json::json!(42)),("showLiveCaptions",serde_json::json!("yes")),("captionLanguage",serde_json::json!("ja-JP")),("captionDevice",serde_json::json!("设备\n注入")),("canvasPrimary",serde_json::json!("yes"))] {
             let mut value = old(); value[key] = invalid; assert!(validate(&value).is_err(), "{key}");
         }
     }

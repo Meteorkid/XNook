@@ -17,6 +17,7 @@ import { CollapsePolicy, effectiveAppearance, jellyScale, magneticOffset, parseP
 import { deleteLayout, moveWidget, presetWidgets, saveLayout, toggleWidget } from './layout';
 import { html, language, locale, setLanguage, t } from './i18n';
 import { settingsView } from './settings-view';
+import { canSwitchPeer, peerActionDetail } from './peer-state';
 import { planReminders, RefreshScheduler } from './calendar-services';
 import { calendarSourceColor, eventsForDay, eventStatus, overviewEvents, visibleDates } from './calendar-view';
 import { fileStatusMap, formatFileSize, type FileStatus } from './file-status';
@@ -393,7 +394,7 @@ function render(): void {
       <header><div class="brand"><span class="brand-mark">${icon('overview')}</span><b>Nook</b></div>
       <nav aria-label="工具导航"><select id="compact-nav" aria-label="${t('选择工具','Choose tool')}">${[...new Set([...visibleWidgets(),view])].map(item=>html`<option value="${item}" ${view===item?'selected':''}>${t(labels[item])}</option>`).join('')}</select>${[...new Set([...visibleWidgets(), ...(view !== 'settings' ? [view] : [])])].map(v => button(`view:${v}`, t(labels[v]), v, view === v ? 'nav-button active' : 'nav-button', `aria-current="${view === v ? 'page' : 'false'}"`)).join('')}</nav>
       <span class="header-spacer" id="drag-handle" title="拖动窗口"></span>
-      ${button('switch', '', 'link', 'icon-button peer-button', html`aria-label="切换到 XIsland" title="${escape(peer.detail)}" ${switching ? 'disabled' : ''}`)}
+      ${button('switch', '', 'link', 'icon-button peer-button', html`aria-label="切换到 XIsland" aria-describedby="peer-detail" title="${escape(peerActionDetail(peer))}" ${switching || !canSwitchPeer(peer) ? 'disabled' : ''}`)}
       ${button('view:settings', '', 'settings', 'icon-button', html`aria-label="打开设置"`)}${button('collapse', '', 'close', 'icon-button', html`aria-label="收起面板"`)}</header>
       ${!native ? html`<div class="preview-banner">浏览器开发预览 · 数据仅保存在此浏览器 · 系统功能需 Windows 客户端</div>` : ''}
       ${storage.blocked ? html`<div class="storage-block" role="alert">${escape(storage.state.message)}<p>原件受到保护，当前不可编辑。</p>${button('store-reload',t('重新读取'))}${button('store-recover',t('备份并恢复为空数据'))}</div>` : ''}
@@ -406,7 +407,7 @@ function render(): void {
   const peerText = document.querySelector('#peer-detail'); if (peerText) peerText.textContent = peer.detail;
   updateClock();
   void refreshMediaAmbient();
-  if (view === 'settings') { void refreshClaudeStatus(); refreshCaptionStatus(); void refreshCaptionDevices(); }
+  if (view === 'settings') { void refreshClaudeStatus(); refreshCaptionStatus(); void refreshCaptionDevices(); void refreshPeer(); }
 }
 function renderView(): string {
   if (view === 'overview') return renderOverview();
@@ -708,14 +709,20 @@ async function selectView(next: View): Promise<void> {
 }
 async function switchIsland(): Promise<void> {
   if (switching) return;
+  if (!canSwitchPeer(peer)) { toast(peerActionDetail(peer)); await refreshPeer(); return; }
   switching = true;
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-action="switch"]')) b.disabled = true;
   try { if (!storage.blocked) { if (saveTimer) await persist(); await storage.flush(); } await bridge.switch(); }
-  finally { switching = false; for (const b of document.querySelectorAll<HTMLButtonElement>('[data-action="switch"]')) b.disabled = false; await refreshPeer(); }
+  finally { switching = false; await refreshPeer(); }
 }
 async function refreshPeer(): Promise<void> {
   try { peer = await bridge.peer(); } catch (error) { peer = { installed: false, running: false, compatible: false, detail: String(error) }; }
-  for (const b of document.querySelectorAll<HTMLElement>('[data-action="switch"]')) b.title = peer.detail;
+  const detail = peerActionDetail(peer), disabled = switching || !canSwitchPeer(peer);
+  for (const b of document.querySelectorAll<HTMLElement>('[data-action="switch"]')) {
+    b.title = detail;
+    b.setAttribute('aria-disabled', String(disabled));
+    if (b instanceof HTMLButtonElement) b.disabled = disabled;
+  }
   const target = document.querySelector('#peer-detail'); if (target) target.textContent = peer.detail;
 }
 const displayNoteTitle = (note: Pick<Note, 'title' | 'content'>): string => note.title.trim() || note.content.trim() ? noteTitle(note) : t('未命名笔记');

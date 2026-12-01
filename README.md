@@ -1,22 +1,31 @@
 [中文](README_zh.md) | English
 
 <p align="center">
-  <img src="Assets/app-icon.png" width="128" alt="X Nook">
+  <img src="Assets/app-icon.png" width="128" alt="XNook">
 </p>
 
-<h1 align="center">X Nook</h1>
+<h1 align="center">XNook</h1>
 
 <p align="center">
-  A macOS Dynamic Island-style tool center.<br>
+  A Dynamic Island-style tool center for macOS and Windows.<br>
   The companion app to X Island — media, calendar, notes, and file tray at your fingertips.
 </p>
 
 > Downloads · docs · updates: <https://www.imagentx.top/en/products/xnook>
 
+## Downloads
+
+| Platform | Version | Requirements | Download |
+| --- | --- | --- | --- |
+| macOS | 1.5.0 (Latest) | macOS 14.0 or later | [XNook-1.5.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.5.0/XNook-1.5.0.dmg) |
+| Windows | 0.5.1 (Pre-release) | Windows 10 1809+ x64, WebView2 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) |
+
+The Windows 0.5.1 installer is currently a Pre-release signed with a local self-signed certificate; Windows SmartScreen may show an “Unknown publisher” warning. The macOS 1.5.0 release is the current Latest.
+
 ## Demo
 
 <p align="center">
-  <img src="Assets/demo.gif" width="560" alt="X Nook Demo">
+  <img src="Assets/demo.gif" width="560" alt="XNook Demo">
 </p>
 
 | Collapsed | Expanded | Switch to X Island |
@@ -25,7 +34,7 @@
 
 ## What It Does
 
-X Nook sits at the top of your screen as a compact pill. Click or scroll down with two fingers to expand; hover expansion is optional in Settings. Use the overview for quick access and the tabs for full tool details.
+XNook sits at the top of your screen as a compact pill. Click or scroll down with two fingers to expand; hover expansion is optional in Settings. Use the overview for quick access and the tabs for full tool details.
 
 **Core features:**
 
@@ -37,7 +46,7 @@ X Nook sits at the top of your screen as a compact pill. Click or scroll down wi
 - **Adaptive Panel** — Responsive overview and full-width tool details with scrollable content
 - **Keyboard Navigation** — With the panel open, ⌘0 shows the overview, ⌘1–4 select enabled tools, ⌘N creates a note, and Escape goes back or collapses
 - **Reduced Motion** — Respect app and system preferences for decorative animations and scrolling text
-- **App Switcher** — Double-finger swipe to switch between X Nook and X Island
+- **App Switcher** — Double-finger swipe to switch between XNook and X Island
 - **Multi-display** — Automatically follows your mouse between screens
 - **Notch-aware** — Designed for MacBook notch displays
 - **Trackpad Gesture** — Two-finger scroll down to expand (configurable)
@@ -53,14 +62,24 @@ X Nook sits at the top of your screen as a compact pill. Click or scroll down wi
 - Bluetooth device display
 - Fluid gradient animations
 
-## Requirements
+## Windows client
 
-- macOS 14.0 or later
-- Xcode 15.0 or later
+The Windows client lives in [`windows/`](windows/README.md) and shares the same media, calendar, notes, file tray, and NookFlow workflows. It adds a 12-column canvas, local live captions, X Island switch support, and the same server license service as macOS: new devices can start a 14-day trial, a paid license binds up to 3 devices, and offline leases last up to 7 days.
+
+Windows 0.5.1 is available from the [Windows release](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1). Build and verification instructions are in [`windows/README.md`](windows/README.md).
+
+## Build requirements
+
+| Platform | Runtime | Local build |
+| --- | --- | --- |
+| macOS | macOS 14.0 or later | Xcode 15.0 or later |
+| Windows | Windows 10 1809+ x64, WebView2 | Node.js 22, Rust 1.89+, MSVC C++ Build Tools |
 
 ## Install
 
-### Option 1: Build the App Bundle
+### macOS
+
+#### Option 1: Build the App Bundle
 
 ```bash
 chmod +x build-app.sh
@@ -68,10 +87,10 @@ chmod +x build-app.sh
 open ".build/X Nook.app"
 ```
 
-This is the recommended way to run X Nook locally because it includes the
+This is the recommended way to run XNook locally because it includes the
 required `Info.plist` privacy descriptions in the generated app bundle.
 
-### Option 2: Development Build
+#### Option 2: Development Build
 
 Open `Package.swift` in Xcode for code navigation, or run a compile-only check:
 
@@ -79,7 +98,16 @@ Open `Package.swift` in Xcode for code navigation, or run a compile-only check:
 swift build
 ```
 
-## Architecture
+### Windows
+
+Download `XNook_0.5.1_x64-setup.exe` from the [Windows release](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1), or build from source:
+
+```powershell
+cd windows
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+```
+
+## macOS architecture
 
 ```
 XNook/
@@ -105,6 +133,15 @@ XNook/
 └── Settings/
     └── SettingsView.swift          # Preferences
 ```
+
+The Windows client uses Tauri + Rust under `windows/src-tauri`; see [`windows/README.md`](windows/README.md) for its structure, compatibility notes, and build steps.
+
+## Release naming
+
+- macOS: title `XNook macOS <version>`, tag `v<version>` (currently `XNook macOS 1.5.0`, `v1.5.0`)
+- Windows: title `XNook Windows <version>`, tag `windows-v<version>` (currently `XNook Windows 0.5.1`, `windows-v0.5.1`)
+
+Platform and version are always explicit; do not mix platform-specific download names into a single release title.
 
 ## Related Projects
 

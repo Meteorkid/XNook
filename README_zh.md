@@ -1,20 +1,31 @@
 中文 | [English](README.md)
 
 <p align="center">
-  <img src="Assets/app-icon.png" width="128" alt="X Nook">
+  <img src="Assets/app-icon.png" width="128" alt="XNook">
 </p>
 
-<h1 align="center">X Nook</h1>
+<h1 align="center">XNook</h1>
 
 <p align="center">
-  一款 macOS 灵动岛风格的工具中心。<br>
+  面向 macOS 与 Windows 的灵动岛风格工具中心。<br>
   X Island 的配套应用 — 媒体、日历、笔记、文件架尽在指尖。
 </p>
+
+> 下载、文档与更新：<https://www.imagentx.top/zh/products/xnook>
+
+## 下载
+
+| 平台 | 版本 | 系统要求 | 下载 |
+| --- | --- | --- | --- |
+| macOS | 1.5.0（Latest） | macOS 14.0 或更高版本 | [XNook-1.5.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.5.0/XNook-1.5.0.dmg) |
+| Windows | 0.5.1（Pre-release） | Windows 10 1809+ x64、WebView2 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) |
+
+Windows 0.5.1 目前是 Pre-release，安装包使用本地自签名证书，Windows SmartScreen 可能提示“未知发布者”。macOS 1.5.0 是当前 Latest。
 
 ## 演示
 
 <p align="center">
-  <img src="Assets/demo.gif" width="560" alt="X Nook 演示">
+  <img src="Assets/demo.gif" width="560" alt="XNook 演示">
 </p>
 
 | 收起状态 | 展开状态 | 切换到 X Island |
@@ -23,7 +34,7 @@
 
 ## 功能介绍
 
-X Nook 以紧凑的药丸形状悬浮在屏幕顶部。点击或双指下滑展开，悬停展开可在设置中开启。概览显示常用信息，顶部标签可切换到单个工具的完整详情。
+XNook 以紧凑的药丸形状悬浮在屏幕顶部。点击或双指下滑展开，悬停展开可在设置中开启。概览显示常用信息，顶部标签可切换到单个工具的完整详情。
 
 **核心功能：**
 
@@ -35,7 +46,7 @@ X Nook 以紧凑的药丸形状悬浮在屏幕顶部。点击或双指下滑展�
 - **自适应面板** — 概览按宽度排列工具，详情使用完整宽度，长内容可滚动访问
 - **键盘操作** — 展开后 ⌘0 返回概览，⌘1–4 切换已启用工具，⌘N 新建笔记，Esc 返回或收起
 - **动效偏好** — 遵循应用与系统的“减少动态效果”，暂停装饰动画和文字滚动
-- **应用切换** — 双指滑动在 X Nook 和 X Island 之间切换
+- **应用切换** — 双指滑动在 XNook 和 X Island 之间切换
 - **多显示器** — 自动跟随鼠标在屏幕间切换
 - **刘海适配** — 专为 MacBook 刘海屏设计
 - **触控板手势** — 双指下滑展开面板（可配置）
@@ -51,16 +62,26 @@ X Nook 以紧凑的药丸形状悬浮在屏幕顶部。点击或双指下滑展�
 - 蓝牙设备显示
 - 流体渐变动画
 
-## 系统要求
+## Windows 客户端
 
-- macOS 14.0 或更高版本
-- Xcode 15.0 或更高版本
+Windows 客户端位于 [`windows/`](windows/README.md)，共享媒体、日历、笔记、文件架和 NookFlow 主流程，并增加 12 列画布、本地实时字幕、X Island 切换，以及与 macOS 相同的服务端授权服务：新设备可申请 14 天试用，付费授权最多绑定 3 台设备，离线租约最长 7 天。
+
+Windows 0.5.1 可从 [Windows Release](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) 下载；构建和验收说明见 [`windows/README.md`](windows/README.md)。
+
+## 构建要求
+
+| 平台 | 运行要求 | 本地构建 |
+| --- | --- | --- |
+| macOS | macOS 14.0 或更高版本 | Xcode 15.0 或更高版本 |
+| Windows | Windows 10 1809+ x64、WebView2 | Node.js 22、Rust 1.89+、MSVC C++ Build Tools |
 
 完整操作流程、隔离测试和常见问题见 [工作流指南](docs/WORKFLOWS.md)。
 
 ## 安装
 
-### 方式一：构建应用包
+### macOS
+
+#### 方式一：构建应用包
 
 ```bash
 chmod +x build-app.sh
@@ -68,10 +89,10 @@ chmod +x build-app.sh
 open ".build/X Nook.app"
 ```
 
-推荐使用此方式在本地运行 X Nook，因为生成的应用包会包含
+推荐使用此方式在本地运行 XNook，因为生成的应用包会包含
 `Info.plist` 中必需的隐私权限说明。
 
-### 方式二：开发构建
+#### 方式二：开发构建
 
 可在 Xcode 中打开 `Package.swift` 浏览代码，或仅执行编译检查：
 
@@ -79,7 +100,16 @@ open ".build/X Nook.app"
 swift build
 ```
 
-## 项目结构
+### Windows
+
+从 [Windows Release](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) 下载 `XNook_0.5.1_x64-setup.exe`，或从源码构建：
+
+```powershell
+cd windows
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+```
+
+## macOS 项目结构
 
 ```
 XNook/
@@ -105,6 +135,15 @@ XNook/
 └── Settings/
     └── SettingsView.swift          # 偏好设置
 ```
+
+Windows 客户端使用 Tauri + Rust，代码位于 `windows/src-tauri`；项目结构、兼容性说明与构建步骤见 [`windows/README.md`](windows/README.md)。
+
+## 版本命名
+
+- macOS：Release 标题为 `XNook macOS <版本>`，标签为 `v<版本>`（当前为 `XNook macOS 1.5.0`、`v1.5.0`）
+- Windows：Release 标题为 `XNook Windows <版本>`，标签为 `windows-v<版本>`（当前为 `XNook Windows 0.5.1`、`windows-v0.5.1`）
+
+标题中始终写明平台与版本；不要把两个平台的下载文件混进同一个 Release 标题。
 
 ## 相关项目
 

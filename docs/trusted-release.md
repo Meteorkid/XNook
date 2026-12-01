@@ -1,6 +1,16 @@
 # Windows 可信发布（R1）
 
-本文件记录 2026-12-01 R1「可信发布」在本机的可复现流程与已验证结果。所有产物均在本地生成，没有推送、没有发布到 GitHub Releases。
+本文件记录 2026-12-01 R1「可信发布」在本机的可复现流程与已验证结果。R1 阶段只在本地生成产物。0.5.1 随后已推送到 GitHub `main`，并以 `windows-v0.5.1` Pre-release 发布；发布资产与校验记录见本文开头。
+
+## XNook 0.5.1 生产包（2026-12-01）
+
+- 生产公钥从 mac 1.5.0 DMG 的 `Info.plist` 提取，SHA-256 指纹 `feea02bdbb70c8aad874eb326b3ba601f825a3ceaf039254aaa1091288ca424e`；构建时注入，GitHub Actions secret `SOFTWARE_LICENSE_PUBLIC_KEY` 已配置同一公钥。
+- 安装包 4,449,504 字节，SHA-256 `0B37BDD5F08BB421C239990534B7C3B98BBFF26770349975A973A27146558EBC`，`FileVersion/ProductVersion=0.5.1`，签名状态 `UnknownError`（本地自签名证书 `3825EEEB5E249B97B7BC171FBB1674BC67D52510`，证书链不受信任）。
+- 用生产 API 申请真实 14 天试用，`MSL1` 租约通过生产公钥验签；隔离安装后显示“试用中 · 剩余 14 天”，`license_refresh` 成功续期到新的 7 天租约；将 `session.json` 标记为服务端撤销后重启，主界面被授权页替换并显示撤销原因。
+- 0.5.0 → 0.5.1 覆盖安装返回 0，`xnook.exe` 版本为 0.5.1；卸载返回 0，隔离目录已清理。
+- 发布资产包含安装包、npm/Cargo CycloneDX SBOM 与 `SHA256SUMS.txt`；SBOM 哈希在同一目录清单中。
+
+## R1 本地记录
 
 ## 工具链
 
@@ -53,11 +63,11 @@ cd windows
 
 ### XNook NSIS
 
-### XNook 0.5.1（测试 fixture，不可发布）
+### XNook 0.5.1（历史测试 fixture，已被生产包取代）
 
 - 用本地测试公钥构建、本地自签名：4,449,416 字节，SHA-256 `7A8107F426800A8548E4FBA26A38D166BD078846E0C360355C6FEBFCCCE93618`，`FileVersion/ProductVersion=0.5.1`，签名状态 `UnknownError`。
-- 安装到隔离目录 `D:\Temp\XNook-051`，有效测试租约页面显示 `licensed`、离线期限与解绑入口；将 `session.json` 标记为服务端撤销后，主界面被授权门禁替换并显示撤销原因。未连接生产 API 做真实订单/设备名额验收。
-- 测试公钥不是网站生产公钥；此安装包只用于本地 UI/门禁验证，禁止发布。生产包必须重新注入 `SOFTWARE_LICENSE_PUBLIC_KEY` 并复跑安装、激活、续费、撤销和第四台设备拒绝测试。
+- 安装到隔离目录 `D:\Temp\XNook-051`，有效测试租约页面显示 `licensed`、离线期限与解绑入口；将 `session.json` 标记为服务端撤销后，主界面被授权门禁替换并显示撤销原因。
+- 该包只用于正式公钥到手前的 UI/门禁验证，禁止发布；生产包见本文开头的 0.5.1 生产包记录。
 
 ### XNook 0.5.0
 

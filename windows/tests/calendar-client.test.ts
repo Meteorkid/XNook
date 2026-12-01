@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker as NodeWorker } from 'node:worker_threads';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { CalendarClient, type CalendarRequest, type CalendarResponse, type CalendarWorker } from '../src/calendar-client';
 
 const from = new Date('2026-10-01T00:00:00Z'), to = new Date('2026-11-01T00:00:00Z');
@@ -89,27 +94,32 @@ test('克隆前限制来源数和总输入，拒绝超大排队载荷', async ()
 });
 
 test('真实 ICS 内部死循环在 Worker 中被终止，主线程可响应且正常日历随后恢复', async t => {
+  // 用 esbuild 把 Worker 入口打包成纯 JS：与生产构建一致，也绕开 tsx 在 worker 内的加载缺陷。
+  const dir = await mkdtemp(join(tmpdir(), 'xnook-calendar-'));
+  const bundle = join(dir, 'calendar-worker.mjs');
+  await build({ entryPoints: [fileURLToPath(new URL('../src/calendar-worker.ts', import.meta.url))],
+    bundle: true, format: 'esm', platform: 'node', target: 'node22', outfile: bundle, logLevel: 'silent' });
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const workers: { started: boolean; terminated: number }[] = [];
   const client = new CalendarClient(() => {
     const state = { started: false, terminated: 0 }; workers.push(state);
     const worker = new NodeWorker(`
       const { parentPort, workerData } = require('node:worker_threads');
-      (async () => {
-        globalThis.self = { postMessage: data => parentPort.postMessage(data) };
-        const { tsImport } = await import('tsx/esm/api');
-        await tsImport(workerData.entry, workerData.parent);
+      globalThis.self = { postMessage: data => parentPort.postMessage(data) };
+      import(workerData.entry).then(() => {
         parentPort.on('message', data => {
           parentPort.postMessage({ started: true });
           self.onmessage({ data });
         });
-      })();
-    `, { eval: true, workerData: { entry: new URL('../src/calendar-worker.ts', import.meta.url).href, parent: import.meta.url } });
+      }).catch(error => parentPort.postMessage({ loadError: String(error && error.stack || error) }));
+    `, { eval: true, workerData: { entry: pathToFileURL(bundle).href } });
     const adapter: CalendarWorker = {
       onmessage: null, onerror: null, onmessageerror: null,
       postMessage: request => worker.postMessage(request),
       terminate: () => { state.terminated++; void worker.terminate(); },
     };
     worker.on('message', data => {
+      if (data.loadError) { adapter.onerror?.({ preventDefault() {} } as ErrorEvent); return; }
       if (data.started) state.started = true;
       else adapter.onmessage?.(new MessageEvent<CalendarResponse>('message', { data }));
     });

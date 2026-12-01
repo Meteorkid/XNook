@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollapsePolicy, defaultPreferences, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, windowSize, type InteractionState } from '../src/preferences';
+import { CollapsePolicy, defaultPreferences, effectiveAppearance, jellyScale, magneticOffset, parsePreferences, protectsPanel, resolvedAppearance, windowSize, type InteractionState } from '../src/preferences';
 import { emptyStore } from '../src/domain';
 import { parseStore } from '../src/storage';
 import { settingsView } from '../src/settings-view';
+import { canvasLayoutError } from '../src/canvas';
 
 const idle: InteractionState = { editing: false, composing: false, selection: false, menu: false, dragging: false, fileDrop: false };
 
@@ -15,9 +16,31 @@ test('旧存储在内存补齐偏好，不改正文或独立默认数组', () =>
   assert.equal(restored.settings.reminderEnabled, false);
   assert.equal(restored.settings.language, 'auto');
   assert.deepEqual(restored.remindedEvents, []);
+  assert.deepEqual(restored.notifiedDeadlines, []);
   restored.settings.enabledWidgets.pop();
   assert.equal(parseStore(raw).settings.enabledWidgets.length, 4);
   assert.equal(defaultPreferences.enabledWidgets.length, 4);
+});
+
+test('旧存储补齐 12 列画布并按已启用组件迁移', () => {
+  const legacy = structuredClone(emptyStore()) as unknown as Record<string, unknown>;
+  delete legacy.panelLayout;
+  delete legacy.panelLayoutProfiles;
+  const settings = legacy.settings as Record<string, unknown>;
+  settings.enabledWidgets = ['media', 'notes'];
+  const restored = parseStore(JSON.stringify(legacy));
+  assert.equal(canvasLayoutError(restored.panelLayout), null);
+  assert.deepEqual(restored.panelLayoutProfiles, []);
+  assert.deepEqual(restored.panelLayout.items.filter(item => item.isVisible).map(item => item.id).sort(), ['currentTask', 'media', 'notes', 'recentTasks']);
+});
+
+test('损坏的画布布局或方案库阻止覆盖原件', () => {
+  const broken = structuredClone(emptyStore());
+  broken.panelLayout.items[0].column = 99;
+  assert.throws(() => parseStore(JSON.stringify(broken)), /画布布局已损坏/);
+  const badProfiles = structuredClone(emptyStore()) as unknown as Record<string, unknown>;
+  badProfiles.panelLayoutProfiles = [{ id: 'a', name: 'A', configuration: emptyStore().panelLayout }, { id: 'a', name: 'B', configuration: emptyStore().panelLayout }];
+  assert.throws(() => parseStore(JSON.stringify(badProfiles)), /布局方案库已损坏/);
 });
 
 test('偏好拒绝无穷数、越界、分数整数、错误枚举和畸形时间', () => {
@@ -27,6 +50,8 @@ test('偏好拒绝无穷数、越界、分数整数、错误枚举和畸形时�
     ['reminderLeadMinutes',1441],['appearance','blue'],['language','fr'],
     ['jellyIntensity','maximum'],['hoverExpand','true'],['quietHoursStart','24:00'],['quietHoursEnd','7:00'],
     ['enabledWidgets',['media','media']],['enabledWidgets',['flow']],['selectedGifId','../\0test'],
+    ['savedLayouts',[{id:'A',name:'x',widgets:['media']}]],['savedLayouts',[{id:'a',name:'x',widgets:[]}]],
+    ['savedLayouts',[{id:'a',name:'x',widgets:['media']},{id:'a',name:'y',widgets:['notes']}]],
   ] as [string, unknown][]) assert.throws(() => parsePreferences({[key]:value}), /无效/);
   assert.deepEqual(parsePreferences({ enabledWidgets: [], quietHoursStart:'00:00', quietHoursEnd:'23:59', idleCollapseMs:0 }).enabledWidgets, []);
 });
@@ -58,6 +83,42 @@ test('窗口选择展开、普通收起和歌词收起尺寸；系统主题按�
   assert.equal(resolvedAppearance('system',true), 'dark');
   assert.equal(resolvedAppearance('dark',false), 'dark');
   assert.equal(resolvedAppearance('light',true), 'light');
+});
+
+test('背景预设优先于应用外观，黑色与玻璃固定深色、浅色固定浅色', () => {
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'solid' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'system', backgroundStyle: 'solid' }, false), 'light');
+  assert.equal(effectiveAppearance({ appearance: 'light', backgroundStyle: 'black' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'glass' }, false), 'dark');
+  assert.equal(effectiveAppearance({ appearance: 'dark', backgroundStyle: 'light' }, true), 'light');
+});
+
+test('新偏好默认值与非法枚举、缺失字段回退保持一致', () => {
+  assert.equal(defaultPreferences.backgroundStyle, 'solid');
+  assert.equal(defaultPreferences.mediaAmbientStyle, 'glow');
+  assert.equal(defaultPreferences.activityNotificationsEnabled, true);
+  assert.equal(defaultPreferences.calendarReminderActivityEnabled, true);
+  assert.equal(defaultPreferences.claudeCompletionEnabled, false);
+  assert.equal(defaultPreferences.canvasPrimary, true);
+  const invalid = () => parsePreferences({ backgroundStyle: 'neon', mediaAmbientStyle: 'pulse', claudeCompletionEnabled: 'yes' });
+  assert.throws(invalid, /backgroundStyle/);
+  assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'pulse' }), /mediaAmbientStyle/);
+  assert.throws(() => parsePreferences({ backgroundStyle: 'glass', mediaAmbientStyle: 'off', claudeCompletionEnabled: 'yes' }), /claudeCompletionEnabled/);
+  assert.throws(() => parsePreferences({ canvasPrimary: 'yes' }), /canvasPrimary/);
+  assert.equal(parsePreferences({ canvasPrimary: false }).canvasPrimary, false);
+  const missing = parsePreferences({});
+  assert.equal(missing.backgroundStyle, 'solid');
+  assert.equal(missing.mediaAmbientStyle, 'glow');
+  assert.equal(missing.claudeCompletionEnabled, false);
+  assert.equal(missing.canvasPrimary, true);
+  const form = settingsView(emptyStore().settings, {swipeEnabled:true,sensitivity:'medium',startupDisplay:'lastUsed'}, [], null, false, true);
+  assert.match(form, /data-pref="canvasPrimary" type="checkbox"/);
+  const licensedForm = settingsView(emptyStore().settings, {swipeEnabled:true,sensitivity:'medium',startupDisplay:'lastUsed'}, [], null, false, true, null, [], {
+    state: 'trial', kind: 'trial', serial: null, flags: 0, daysLeft: 14, trialEndsAt: '2026-12-15T00:00:00Z',
+    activatedAt: null, deviceId: 'abc123', enforcement: false, message: '试用剩余 14 天',
+  });
+  assert.match(licensedForm, /data-license-state="trial"/);
+  assert.match(licensedForm, /data-action="license-activate"/);
 });
 
 test('果冻强度逐级向内形变，磁吸和形变合成不会越过真实窗口', () => {

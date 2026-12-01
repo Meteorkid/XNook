@@ -27,7 +27,9 @@ impl Store {
         validate_store(content)?;
         let value: serde_json::Value = serde_json::from_str(content).map_err(|error| error.to_string())?;
         if ["notes","files","calendars","history"].iter().any(|key| !value[*key].as_array().is_some_and(Vec::is_empty)) || !value["activeSession"].is_null()
-            || value.get("remindedEvents").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty)) { return Err("恢复只能写入合法的空存储".into()); }
+            || value.get("remindedEvents").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+            || value.get("notifiedDeadlines").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+            || value.get("panelLayoutProfiles").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty)) { return Err("恢复只能写入合法的空存储".into()); }
         let _guard = self.lock.lock().map_err(|_| "存储锁不可用")?;
         let mut original = File::open(&self.path).map_err(|error| format!("无法备份原文件，未恢复：{error}"))?;
         let before = original.metadata().map_err(|error| error.to_string())?;
@@ -41,6 +43,7 @@ impl Store {
         let current = fs::metadata(&self.path).map_err(|error|error.to_string())?;
         if copied != before.len() || after.len() != before.len() || after.modified().ok() != before.modified().ok()
             || current.len() != before.len() || current.modified().ok() != before.modified().ok() { return Err("备份期间原文件发生变化，已停止恢复，请重试".into()); }
+        drop(original); drop(destination);
         atomic_write(&self.path, content.as_bytes()).map_err(|error| format!("空存储写入失败，备份位于 {}：{error}", backup.display()))?;
         Ok(backup.to_string_lossy().into_owned())
     }
@@ -74,6 +77,9 @@ fn validate_schema(value: &serde_json::Value) -> bool {
         && value.get("activeSession").is_some_and(|active| active.is_null() || session(active, false))
         && crate::preferences::validate(&value["settings"]).is_ok()
         && value.get("remindedEvents").is_none_or(|items| list(items, 5000, |item| item.as_str().is_some_and(|id| crate::media_selection::validate_source_id(id).is_ok())))
+        && value.get("notifiedDeadlines").is_none_or(|items| list(items, 5000, |item| item.as_str().is_some_and(|key| !key.is_empty() && key.len() <= 512)))
+        && value.get("panelLayout").is_none_or(crate::canvas::validate_layout)
+        && value.get("panelLayoutProfiles").is_none_or(crate::canvas::validate_profiles)
         && ["notes","files","calendars","history"].iter().all(|key| {
             let mut ids = std::collections::HashSet::new();
             value[*key].as_array().is_some_and(|items| items.iter().all(|item| item["id"].as_str().is_some_and(|id| ids.insert(id))))
@@ -145,6 +151,30 @@ mod tests {
     }
     impl Drop for Scratch { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
     fn empty() -> String { r#"{"version":1,"notes":[],"files":[],"calendars":[],"history":[],"activeSession":null,"settings":{"followPointer":true,"hideInFullscreen":false,"lyricsEnabled":true}}"#.into() }
+    #[test]
+    fn canvas_layout_and_profiles_are_validated_before_write() {
+        let mut value: serde_json::Value = serde_json::from_str(&empty()).unwrap();
+        let layout = serde_json::json!({"version":1,"fitsContent":true,"items":[
+            {"id":"media","column":0,"row":0,"columns":4,"rows":4,"isVisible":true},
+            {"id":"calendar","column":4,"row":0,"columns":4,"rows":4,"isVisible":true},
+            {"id":"tray","column":8,"row":0,"columns":4,"rows":4,"isVisible":true},
+            {"id":"notes","column":0,"row":0,"columns":4,"rows":4,"isVisible":false},
+            {"id":"currentTask","column":0,"row":4,"columns":12,"rows":3,"isVisible":true},
+            {"id":"recentTasks","column":0,"row":7,"columns":12,"rows":3,"isVisible":true}]});
+        value["panelLayout"] = layout.clone();
+        value["panelLayoutProfiles"] = serde_json::json!([{"id":"a","name":"标准","configuration":layout}]);
+        assert!(validate_store(&value.to_string()).is_ok());
+        let mut overlap = value.clone();
+        overlap["panelLayout"]["items"][3]["isVisible"] = serde_json::json!(true);
+        assert!(validate_store(&overlap.to_string()).is_err());
+        let mut duplicate = value.clone();
+        duplicate["panelLayoutProfiles"] = serde_json::json!([
+            {"id":"a","name":"A","configuration":layout},
+            {"id":"b","name":"a","configuration":layout}
+        ]);
+        assert!(validate_store(&duplicate.to_string()).is_err());
+    }
+
     #[test] fn reminder_ledger_accepts_full_calendar_batch_and_rejects_overflow() {
         let mut value: serde_json::Value = serde_json::from_str(&empty()).unwrap();
         value["remindedEvents"] = serde_json::json!((0..5000).map(|i| format!("event-{i}@123")).collect::<Vec<_>>());

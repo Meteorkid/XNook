@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "XNook",
-  "version": "0.3.2",
+  "version": "0.5.0",
   "identifier": "top.imagentx.xnook.windows",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/build-caption-worker.mjs && npm run dev",
     "devUrl": "http://127.0.0.1:1421",
-    "beforeBuildCommand": "node scripts/build-inputs.mjs && npm run build",
+    "beforeBuildCommand": "node scripts/build-inputs.mjs && node scripts/build-caption-worker.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -38,8 +38,16 @@
     "targets": [
       "nsis"
     ],
+    "externalBin": [
+      "binaries/caption-worker"
+    ],
     "category": "Productivity",
+    "publisher": "Meteor Store",
+    "copyright": "Copyright © 2026 Meteor Store",
+    "homepage": "https://www.imagentx.top/zh/products/xnook",
+    "licenseFile": "../../LICENSE",
     "shortDescription": "音乐、歌词、日历、笔记与文件的桌面浮岛",
+    "longDescription": "XNook Windows 客户端：对齐 macOS 1.5.0 的音乐、日历、笔记、文件架与 NookFlow，支持全局快捷键、命名布局方案与本地日历提醒。",
     "windows": {
       "nsis": {
         "displayLanguageSelector": true,

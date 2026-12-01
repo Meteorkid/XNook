@@ -15,7 +15,11 @@ struct DesktopState {
     lyrics: LyricsClient,
     gifs: Arc<GifLibrary>,
     updates: UpdateService,
+    license: crate::license::LicenseManager,
+    claude: crate::claude::ClaudeService,
+    caption: crate::caption::CaptionService,
     pinned: Mutex<bool>,
+    background: Mutex<String>,
     link: Option<Arc<Link>>,
     exit: ExitPolicy,
     tray_actions: Mutex<Vec<TrayAction>>,
@@ -54,8 +58,9 @@ async fn recover_store(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 }
 
 #[tauri::command]
-fn apply_preferences(window: tauri::WebviewWindow, state: tauri::State<DesktopState>, settings: serde_json::Value) -> Result<(), String> {
+fn apply_preferences(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>, settings: serde_json::Value) -> Result<(), String> {
     owner(&window)?; crate::preferences::validate(&settings)?;
+    crate::hotkey::apply(&app, settings["globalShortcut"].as_str())?;
     let pinned = settings["visibleOnAllDesktops"].as_bool().unwrap_or(false);
     {
         let previous = state.pinned.lock().map_err(|_| "虚拟桌面状态不可用")?;
@@ -65,8 +70,26 @@ fn apply_preferences(window: tauri::WebviewWindow, state: tauri::State<DesktopSt
             #[cfg(windows)] { let mut previous = previous; *previous = pinned; }
         }
     }
-    let theme = match settings["appearance"].as_str().unwrap_or("dark") { "dark"=>Some(tauri::Theme::Dark),"light"=>Some(tauri::Theme::Light),_=>None };
+    let background = settings["backgroundStyle"].as_str().unwrap_or("solid");
+    let theme = if matches!(background, "black" | "glass") { Some(tauri::Theme::Dark) }
+        else if background == "light" { Some(tauri::Theme::Light) }
+        else { match settings["appearance"].as_str().unwrap_or("dark") { "dark"=>Some(tauri::Theme::Dark),"light"=>Some(tauri::Theme::Light),_=>None } };
     window.set_theme(theme).map_err(|error|error.to_string())?;
+    #[cfg(windows)]
+    {
+        // Acrylic 只作用于透明窗口；只在背景预设变化时调用，避免保存其他设置时闪烁。
+        let mut applied = state.background.lock().map_err(|_| "背景状态不可用")?;
+        if applied.as_str() != background {
+            let glass = background == "glass";
+            let effects = glass.then(|| tauri::window::EffectsBuilder::new()
+                .effect(tauri::window::Effect::Acrylic)
+                .color(tauri::window::Color(7, 9, 11, 186))
+                .build());
+            window.set_effects(effects).map_err(|error|error.to_string())?;
+            *applied = background.to_string();
+        }
+    }
+    state.claude.apply(settings["claudeCompletionEnabled"].as_bool().unwrap_or(false));
     // 隐藏光标仅作用于前端药丸悬停区；原生窗口必须保留编辑和设置区光标。
     window.set_cursor_visible(true).map_err(|error|error.to_string())?;
     state.window.lock().map_err(|_| "窗口状态不可用")?.configure(&window,settings["followPointer"].as_bool().unwrap_or(true),settings["hideInFullscreen"].as_bool().unwrap_or(false))?;
@@ -140,11 +163,60 @@ async fn open_calendar(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 fn play_reminder_sound(window: tauri::WebviewWindow, sound: String) -> Result<(), String> { owner(&window)?; platform::play_sound(&sound) }
 
 #[tauri::command]
+fn license_status(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.status()
+}
+
+#[tauri::command]
+fn activate_license(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, code: String) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?;
+    if code.len() > 256 { return Err("授权码过长".into()); }
+    state.license.activate(&code)
+}
+
+#[tauri::command]
 async fn open_media_player(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, source_id:String, session_token:String) -> Result<(), String> { owner(&window)?; state.media.open_player(&source_id,&session_token).await }
 #[tauri::command]
 async fn check_updates(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, force:bool) -> Result<UpdateStatus,String> { owner(&window)?; state.updates.check(force).await }
 #[tauri::command]
 async fn open_update_page(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<(),String> { owner(&window)?; let url=state.updates.latest_url()?.ok_or("尚无已验证的 Windows 更新页面，请先检查更新")?; tauri::async_runtime::spawn_blocking(move ||platform::open_update_url(&url)).await.map_err(|error|error.to_string())? }
+#[tauri::command]
+async fn download_update(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<String,String> { owner(&window)?; state.updates.download().await }
+#[tauri::command]
+async fn install_update(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, path:String) -> Result<(),String> { owner(&window)?; let file=state.updates.installer_path(&path)?; tauri::async_runtime::spawn_blocking(move ||platform::open_update_installer(&file)).await.map_err(|error|error.to_string())? }
+
+#[tauri::command]
+fn hotkey_status() -> crate::hotkey::HotkeyStatus { crate::hotkey::status() }
+
+#[tauri::command]
+fn claude_status(window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::claude::ClaudeStatus, String> {
+    owner(&window)?;
+    Ok(state.claude.status())
+}
+
+#[tauri::command]
+fn caption_start(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>, locale: String, device: Option<String>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    state.caption.start(&app, &locale, device.as_deref())
+}
+
+#[tauri::command]
+fn caption_devices(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<Vec<crate::caption::CaptionDevice>, String> {
+    owner(&window)?;
+    state.caption.devices(&app)
+}
+
+#[tauri::command]
+fn caption_stop(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    state.caption.stop(Some(&app))
+}
+
+#[tauri::command]
+fn caption_status(window: tauri::WebviewWindow, state: tauri::State<DesktopState>) -> Result<crate::caption::CaptionStatus, String> {
+    owner(&window)?;
+    Ok(state.caption.status())
+}
 
 #[tauri::command]
 async fn island_get_preferences(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<IntegrationPreferences,String> {
@@ -252,6 +324,9 @@ async fn pick_calendar(window: tauri::WebviewWindow, app: tauri::AppHandle) -> R
 #[tauri::command]
 async fn read_calendar(window: tauri::WebviewWindow, path: String) -> Result<CalendarFile, String> {
     owner(&window)?;
+    if path.starts_with("https://") {
+        return crate::calendar_remote::read(&path).await;
+    }
     tauri::async_runtime::spawn_blocking(move || files::read_calendar(&path)).await.map_err(|error| error.to_string())?
 }
 
@@ -391,9 +466,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![read_store, write_store, resize_island, configure_window, focus_input, drag_island,
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
-            lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login,
-            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, open_media_player,
-            check_updates, open_update_page, island_get_preferences, island_set_preferences, take_tray_actions])
+            lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
+            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, license_status, activate_license, open_media_player,
+            check_updates, open_update_page, download_update, install_update, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
+            caption_start, caption_devices, caption_stop, caption_status])
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
             match event {
@@ -410,8 +486,10 @@ pub fn run() {
             let link: Option<Arc<Link>> = None;
             let mut controller = WindowController::default();
             if let Some(link) = &link { controller.set_link(link.clone()); }
+            let claude = crate::claude::ClaudeService::new(data.clone(), app.handle().clone());
+            let caption = crate::caption::CaptionService::new();
             app.manage(DesktopState { store: Arc::new(Store::new(data.join("store.json"))), window: Mutex::new(controller), media: MediaService::default(),
-                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data).map_err(std::io::Error::other)?, pinned: Mutex::new(false), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
+                lyrics: LyricsClient::new_with_directory(data.clone()).map_err(std::io::Error::other)?, gifs: Arc::new(GifLibrary::new(&data)), updates: UpdateService::new(data.clone()).map_err(std::io::Error::other)?, license: crate::license::LicenseManager::new(data), claude, caption, pinned: Mutex::new(false), background: Mutex::new(String::new()), link: link.clone(), exit: ExitPolicy::default(), tray_actions: Mutex::new(Vec::new()) });
             use tauri::{menu::{Menu, MenuItem}, tray::TrayIconBuilder};
             let show = MenuItem::with_id(app, "show", "显示 XNook", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
@@ -467,7 +545,11 @@ pub fn run() {
             tauri::RunEvent::ExitRequested { api, .. } => {
                 if !app.state::<DesktopState>().exit.authorized() { api.prevent_exit(); request_exit(app); }
             }
-            tauri::RunEvent::Exit => { if let Some(link) = &app.state::<DesktopState>().link { link.shutdown(); } }
+            tauri::RunEvent::Exit => {
+                crate::hotkey::shutdown();
+                if let Some(state) = app.try_state::<DesktopState>() { state.claude.shutdown(); state.caption.shutdown(); }
+                if let Some(link) = &app.state::<DesktopState>().link { link.shutdown(); }
+            }
             _ => {}
         });
 }

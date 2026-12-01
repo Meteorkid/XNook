@@ -69,7 +69,7 @@ pub fn file_statuses(paths: &[String]) -> Result<Vec<FileStatus>, String> {
         match metadata {
             Ok(metadata) => FileStatus { path: raw.clone(), available: true, error: None,
                 // 文件夹的目录项长度不代表内容总大小；不为状态刷新递归扫描用户文件。
-                size_bytes: metadata.is_file().then(|| metadata.len()), is_directory: Some(metadata.is_dir()) },
+                size_bytes: metadata.is_file().then_some(metadata.len()), is_directory: Some(metadata.is_dir()) },
             Err(error) => FileStatus { path: raw.clone(), available: false, error: Some(error), size_bytes: None, is_directory: None },
         }
     }).collect())

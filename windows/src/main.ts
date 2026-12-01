@@ -109,6 +109,48 @@ let updateStatus: UpdateStatus | null = null;
 let licenseStatus: LicenseStatus | null = null;
 let licenseBlocked = false;
 let licenseStatusError = '';
+let licenseCheckTimer: ReturnType<typeof setInterval> | null = null;
+let licenseRenewTimer: ReturnType<typeof setInterval> | null = null;
+let licenseDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+function licenseBlocks(status: LicenseStatus | null): boolean {
+  return !!status?.enforcement && ['needsConnection', 'expired', 'invalid', 'error'].includes(status.state);
+}
+
+function applyLicenseStatus(status: LicenseStatus): void {
+  const wasBlocked = licenseBlocked;
+  const previous = licenseStatus?.state;
+  licenseStatus = status;
+  licenseBlocked = licenseBlocks(status);
+  licenseStatusError = '';
+  if (licenseBlocked && !wasBlocked && native) { void bridge.captionStop().catch(() => {}); }
+  scheduleLicenseDeadline();
+  if (wasBlocked !== licenseBlocked || previous !== status.state) render();
+}
+
+function scheduleLicenseDeadline(): void {
+  if (licenseDeadlineTimer) { clearTimeout(licenseDeadlineTimer); licenseDeadlineTimer = null; }
+  const deadline = licenseStatus?.deadline ? new Date(licenseStatus.deadline).valueOf() : NaN;
+  if (!licenseStatus?.enforcement || Number.isNaN(deadline)) return;
+  const delay = Math.max(0, Math.min(deadline - Date.now() + 500, 0x7fffffff));
+  licenseDeadlineTimer = setTimeout(() => { void refreshLicenseState(); }, delay);
+}
+
+async function refreshLicenseState(): Promise<void> {
+  if (!native) return;
+  try { applyLicenseStatus(await bridge.licenseStatus()); }
+  catch (error) { licenseStatusError = String(error); licenseBlocked = true; render(); }
+}
+
+function startLicenseMonitoring(): void {
+  if (!native || licenseCheckTimer) return;
+  licenseCheckTimer = setInterval(() => { void refreshLicenseState(); }, 30_000);
+  licenseRenewTimer = setInterval(() => {
+    if (!licenseStatus?.enforcement || licenseStatus.state === 'unconfigured') return;
+    void bridge.licenseRefresh().then(applyLicenseStatus).catch(() => { void refreshLicenseState(); });
+  }, 6 * 3600_000);
+  window.addEventListener('focus', () => { if (licenseStatus?.state !== 'unconfigured') void refreshLicenseState(); });
+}
 let nextAutomaticUpdate = 0, automaticUpdateBusy = false;
 let lastBackupPath: string | null = null;
 let pointerInside = false, expandedByHover = false, hoverEnteredAt = 0, dropActive = false, fileDragging = false, nativeDialog = false;
@@ -383,11 +425,16 @@ function button(action: string, label: string, symbol = '', className = '', attr
 }
 function renderLicenseGate(): string {
   const status = licenseStatus;
-  return html`<section class="license-gate" aria-label="${t('授权到期','License required')}"><div class="license-gate-card"><span class="license-badge">${t('需要授权','License required')}</span><h1>${t('试用已结束','Your trial has ended')}</h1><p>${escape(status?.message || t('请输入授权码继续使用 XNook。','Enter a license code to continue using XNook.'))}</p><div class="license-activate"><input id="license-code" maxlength="256" autocomplete="off" spellcheck="false" placeholder="XNK1-…" aria-label="${t('授权码','License code')}"><button class="primary" data-action="license-activate">${t('激活','Activate')}</button></div><small>${t('设备','Device')} <code>${escape(status?.deviceId || '—')}</code></small></div></section>`;
+  const title = licenseStatusError ? t('授权状态不可用','License state unavailable')
+    : status?.state === 'needsConnection' ? t('连接授权服务','Connect to licensing')
+      : status?.state === 'invalid' ? t('授权不可用','License unavailable')
+        : status?.state === 'expired' ? t('授权已到期','License expired') : t('需要授权','License required');
+  const message = licenseStatusError || status?.message || t('请输入激活码继续使用 XNook。','Enter an activation code to continue using XNook.');
+  return html`<section class="license-gate" aria-label="${title}"><div class="license-gate-card"><span class="license-badge">${t('XNook 授权','XNook licensing')}</span><h1>${title}</h1><p>${escape(message)}</p><div class="license-activate"><input id="license-code" maxlength="512" autocomplete="off" spellcheck="false" placeholder="${t('输入激活码','Enter activation code')}" aria-label="${t('激活码','Activation code')}"><button class="primary" data-action="license-activate">${t('激活','Activate')}</button>${status?.state === 'needsConnection' ? `<button class="subtle" data-action="license-connect">${t('联网重试','Retry online')}</button>` : ''}</div><small>${t('设备','Device')} <code>${escape(status?.deviceId || '—')}</code></small><p class="license-gate-help">${t('激活码可在 imagentx.top 购买或续费；同一激活码最多绑定 3 台设备。','Activation codes are available at imagentx.top; one code binds up to 3 devices.')}</p></div></section>`;
 }
 function render(): void {
   closeContextMenu(false);
-  if (licenseBlocked && licenseStatus) {
+  if (licenseBlocked) {
     expanded = true; root.className = 'expanded'; root.dataset.view = 'settings';
     root.innerHTML = renderLicenseGate();
     mounted = true;
@@ -1004,10 +1051,25 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     if (!native) throw new Error(t('授权只能在 Windows 客户端激活','Licenses can only be activated in the Windows client'));
     const input = document.querySelector<HTMLInputElement>('#license-code');
     const code = input?.value.trim() || '';
-    if (!code) throw new Error(t('请输入 XNK1 授权码','Enter an XNK1 license code'));
-    licenseStatus = await bridge.activateLicense(code);
-    licenseBlocked = !!licenseStatus.enforcement && (licenseStatus.state === 'expired' || licenseStatus.state === 'invalid');
-    toast(licenseStatus.state === 'licensed' ? t('授权已激活','License activated') : licenseStatus.message);
+    if (!code) throw new Error(t('请输入激活码','Enter an activation code'));
+    const next = await bridge.activateLicense(code);
+    applyLicenseStatus(next);
+    toast(next.state === 'licensed' || next.state === 'trial' ? t('授权已激活','License activated') : next.message);
+    render();
+    return;
+  }
+  if (name === 'license-connect') {
+    if (!native) throw new Error(t('授权只能在 Windows 客户端连接','Licensing is available in the Windows client'));
+    applyLicenseStatus(await bridge.licenseConnect());
+    render();
+    return;
+  }
+  if (name === 'license-deactivate') {
+    if (!native) throw new Error(t('授权只能在 Windows 客户端解绑','Licensing is available in the Windows client'));
+    if (!window.confirm(t('解绑后这台电脑会立即失去离线授权，需重新激活。继续？','This PC will lose its offline license immediately and must be activated again. Continue?'))) return;
+    const next = await bridge.licenseDeactivate();
+    applyLicenseStatus(next);
+    toast(t('本机授权已解绑','This PC has been deactivated'));
     render();
     return;
   }
@@ -1389,6 +1451,7 @@ async function selectMediaSource(preferredSourceId: string | null): Promise<void
   await attempt;
 }
 async function pollMedia(): Promise<void> {
+    if (licenseBlocked) return;
     const previous = media, previousTicker=tickerVisible(), next = await mediaSelection.poll();
     if (!next) return;
     media = next;
@@ -1733,6 +1796,7 @@ async function refreshCalendarView(): Promise<boolean> {
   return true;
 }
 async function calendarTick(): Promise<void> {
+  if (licenseBlocked) return;
   if (native) await serviceCalendars(); else await refreshCalendarView();
   void maybeCheckUpdates();
 }
@@ -1789,10 +1853,13 @@ async function init(): Promise<void> {
   await storage.load();
   view = store().settings.canvasPrimary ? 'canvas' : 'overview';
   await normalizeZoom();
-  try { licenseStatus = await bridge.licenseStatus(); licenseStatusError = ''; }
-  catch (error) { licenseStatusError = String(error); }
-  licenseBlocked = !!licenseStatus?.enforcement && (licenseStatus.state === 'expired' || licenseStatus.state === 'invalid');
-  if (licenseStatusError) toast(t('授权状态读取失败：','License state unavailable: ') + licenseStatusError);
+  try {
+    applyLicenseStatus(await bridge.licenseStatus());
+    if (licenseStatus?.state === 'needsConnection') applyLicenseStatus(await bridge.licenseConnect());
+  } catch (error) {
+    licenseStatusError = String(error); licenseBlocked = native; toast(t('授权状态读取失败：','License state unavailable: ') + licenseStatusError);
+  }
+  startLicenseMonitoring();
   let loginError: unknown = null;
   if (native && !storage.blocked) {
     try { store().settings.launchAtLogin = await bridge.getLogin(); }
@@ -1812,7 +1879,7 @@ async function init(): Promise<void> {
     try {
       await listen<string>('global-hotkey', () => {
         hotkeyEventCount++;
-        if (recordingShortcut) return;
+        if (recordingShortcut || licenseBlocked) return;
         void perform(async () => {
           if (exitGate.pending) return;
           if (expanded) await transitionPanel(false); else await transitionPanel(true);
@@ -1826,7 +1893,7 @@ async function init(): Promise<void> {
     try {
       await listen<{ source?: string; id?: string; title?: string; kind?: string; createdAt?: string; expiresAt?: string }>('claude-activity', event => {
         const payload = event.payload;
-        if (!store().settings.claudeCompletionEnabled || payload.source !== 'claude-code' || !payload.id || !payload.title) return;
+        if (licenseBlocked || !store().settings.claudeCompletionEnabled || payload.source !== 'claude-code' || !payload.id || !payload.title) return;
         const title = payload.kind === 'failure' ? t('Claude Code 执行失败','Claude Code failed') : t('Claude Code 回复完成','Claude Code response completed');
         publishActivity(title, payload.kind === 'failure' ? 'failure' : 'completion', 6000, 'claude-code', payload.id);
       });

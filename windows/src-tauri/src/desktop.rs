@@ -163,15 +163,30 @@ async fn open_calendar(window: tauri::WebviewWindow, state: tauri::State<'_, Des
 fn play_reminder_sound(window: tauri::WebviewWindow, sound: String) -> Result<(), String> { owner(&window)?; platform::play_sound(&sound) }
 
 #[tauri::command]
-fn license_status(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
-    owner(&window)?; state.license.status()
+async fn license_status(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.status().await
 }
 
 #[tauri::command]
-fn activate_license(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, code: String) -> Result<crate::license::LicenseStatus, String> {
+async fn license_start(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.start().await
+}
+
+#[tauri::command]
+async fn license_refresh(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.refresh().await
+}
+
+#[tauri::command]
+async fn activate_license(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, code: String) -> Result<crate::license::LicenseStatus, String> {
     owner(&window)?;
-    if code.len() > 256 { return Err("授权码过长".into()); }
-    state.license.activate(&code)
+    if code.len() > 512 { return Err("授权码过长".into()); }
+    state.license.activate(code).await
+}
+
+#[tauri::command]
+async fn deactivate_license(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<crate::license::LicenseStatus, String> {
+    owner(&window)?; state.license.deactivate().await
 }
 
 #[tauri::command]
@@ -467,7 +482,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![read_store, write_store, resize_island, configure_window, focus_input, drag_island,
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
             lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
-            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, license_status, activate_license, open_media_player,
+            copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, license_status, license_start, license_refresh, activate_license, deactivate_license, open_media_player,
             check_updates, open_update_page, download_update, install_update, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
             caption_start, caption_devices, caption_stop, caption_status])
         .on_window_event(|window, event| {

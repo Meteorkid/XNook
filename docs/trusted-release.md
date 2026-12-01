@@ -53,6 +53,12 @@ cd windows
 
 ### XNook NSIS
 
+### XNook 0.5.1（测试 fixture，不可发布）
+
+- 用本地测试公钥构建、本地自签名：4,449,416 字节，SHA-256 `7A8107F426800A8548E4FBA26A38D166BD078846E0C360355C6FEBFCCCE93618`，`FileVersion/ProductVersion=0.5.1`，签名状态 `UnknownError`。
+- 安装到隔离目录 `D:\Temp\XNook-051`，有效测试租约页面显示 `licensed`、离线期限与解绑入口；将 `session.json` 标记为服务端撤销后，主界面被授权门禁替换并显示撤销原因。未连接生产 API 做真实订单/设备名额验收。
+- 测试公钥不是网站生产公钥；此安装包只用于本地 UI/门禁验证，禁止发布。生产包必须重新注入 `SOFTWARE_LICENSE_PUBLIC_KEY` 并复跑安装、激活、续费、撤销和第四台设备拒绝测试。
+
 ### XNook 0.5.0
 
 - 版本升到 0.5.0 后重新构建、签名，安装包 4,385,744 字节，SHA-256 `5F96AE7F7B3C261DE5D7330290E24ABBA458C9DCAE071E844F8871C8BC418CEF`，签名状态仍为 `UnknownError`（本地自签名根证书不受信任）。

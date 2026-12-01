@@ -5460,7 +5460,7 @@ dependencies = [
 
 [[package]]
 name = "xnook-windows"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "drag",

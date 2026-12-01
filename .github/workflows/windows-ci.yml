@@ -38,6 +38,8 @@ jobs:
     defaults:
       run:
         working-directory: windows/src-tauri
+    env:
+      SOFTWARE_LICENSE_PUBLIC_KEY: ${{ secrets.SOFTWARE_LICENSE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

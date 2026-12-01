@@ -934,6 +934,12 @@ async function action(name: string, element: HTMLElement): Promise<void> {
     return;
   }
   if (name === 'shortcut-clear') { endShortcutRecording(); await setPreference('globalShortcut', null); return; }
+  if (name === 'updates-install') {
+    const path = await bridge.downloadUpdate();
+    const go = window.confirm(`${t('已下载并校验更新安装包：','Verified update installer: ')}${path}\n\n${t('现在运行安装程序？','Run the installer now?')}`);
+    if (go) await bridge.installUpdate(path);
+    return;
+  }
   if (name === 'updates-open') { await bridge.openUpdate(); return; }
   if (name === 'calendar-default') { await bridge.openCalendar(); return; }
   if (name === 'calendar-open') { const source = store().calendars.find(c => c.id === element.dataset.id); if (source) await bridge.openCalendar(source.path); return; }

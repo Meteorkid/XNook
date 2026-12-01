@@ -167,6 +167,10 @@ async fn open_media_player(window: tauri::WebviewWindow, state: tauri::State<'_,
 async fn check_updates(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, force:bool) -> Result<UpdateStatus,String> { owner(&window)?; state.updates.check(force).await }
 #[tauri::command]
 async fn open_update_page(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<(),String> { owner(&window)?; let url=state.updates.latest_url()?.ok_or("尚无已验证的 Windows 更新页面，请先检查更新")?; tauri::async_runtime::spawn_blocking(move ||platform::open_update_url(&url)).await.map_err(|error|error.to_string())? }
+#[tauri::command]
+async fn download_update(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>) -> Result<String,String> { owner(&window)?; state.updates.download().await }
+#[tauri::command]
+async fn install_update(window: tauri::WebviewWindow, state: tauri::State<'_, DesktopState>, path:String) -> Result<(),String> { owner(&window)?; let file=state.updates.installer_path(&path)?; tauri::async_runtime::spawn_blocking(move ||platform::open_update_installer(&file)).await.map_err(|error|error.to_string())? }
 
 #[tauri::command]
 fn hotkey_status() -> crate::hotkey::HotkeyStatus { crate::hotkey::status() }
@@ -448,7 +452,7 @@ pub fn run() {
             pick_files, inspect_files, file_statuses, open_file, reveal_file, export_note, pick_calendar, read_calendar, media_snapshot, media_control,
             lookup_lyrics, island_peer_status, switch_island, begin_exit, cancel_exit, confirm_exit, recover_store, apply_preferences, get_launch_at_login, set_launch_at_login, hotkey_status,
             copy_files, start_file_drag, list_gifs, import_gif, read_gif, delete_gif, open_calendar, play_reminder_sound, open_media_player,
-            check_updates, open_update_page, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
+            check_updates, open_update_page, download_update, install_update, island_get_preferences, island_set_preferences, take_tray_actions, claude_status,
             caption_start, caption_devices, caption_stop, caption_status])
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }

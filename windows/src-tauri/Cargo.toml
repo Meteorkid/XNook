@@ -1,6 +1,6 @@
 [package]
 name = "xnook-windows"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 description = "Windows client for XNook"
 default-run = "xnook"
@@ -29,6 +29,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 island-link = { path = "../crates/island-link" }
 time = { version = "0.3", features = ["parsing", "formatting"] }
+sha2 = "0.10"
 base64 = "0.22"
 regex = "1"
 unicode-normalization = "0.1"

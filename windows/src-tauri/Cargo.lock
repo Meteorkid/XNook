@@ -5323,7 +5323,7 @@ dependencies = [
 
 [[package]]
 name = "xnook-windows"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "base64 0.22.1",
  "drag",
@@ -5333,6 +5333,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

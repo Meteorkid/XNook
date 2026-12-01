@@ -33,6 +33,13 @@ pub fn open_update_url(url: &str) -> Result<(), String> {
     #[cfg(windows)] { win::shell_open(url) }
     #[cfg(not(windows))] { Err("打开更新页面仅在 Windows 客户端提供".into()) }
 }
+pub fn open_update_installer(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("exe") { return Err("更新安装包路径无效".into()); }
+    let text = path.to_str().ok_or("更新安装包路径不是有效 Unicode")?;
+    if text.chars().any(|c| c.is_control() || c == '"') { return Err("更新安装包路径包含非法字符".into()); }
+    #[cfg(windows)] { win::shell_open(text) }
+    #[cfg(not(windows))] { Err("更新安装包只能在 Windows 客户端运行".into()) }
+}
 
 pub fn matches_player_process(source: &str, executable: &str, app_id: Option<&str>) -> bool {
     if app_id.is_some_and(|id| id == source) { return true; }

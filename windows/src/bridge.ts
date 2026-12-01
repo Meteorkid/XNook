@@ -7,7 +7,7 @@ import { previewFileStatuses, type FileStatus } from './file-status';
 export interface PeerStatus { installed: boolean; running: boolean; compatible: boolean; detail: string }
 export interface CalendarFile { path: string; name: string; content: string }
 export interface GifInfo { id: string; name: string }
-export interface UpdateStatus { currentVersion: string; latestVersion: string | null; updateAvailable: boolean; url: string | null; checkedAt: string; message: string }
+export interface UpdateStatus { currentVersion: string; latestVersion: string | null; updateAvailable: boolean; url: string | null; downloadUrl: string | null; sha256: string | null; checkedAt: string; message: string }
 export interface ClaudeStatus { state: 'disabled' | 'starting' | 'listening' | 'failed'; lastError: string | null; port: number | null; hookAvailable: boolean; hookConfig: string | null }
 export interface CaptionStatus { state: 'idle' | 'starting' | 'running' | 'failed'; locale: 'zh-CN' | 'en-US' | string; message: string | null; lastError: string | null; startedAt: number | null; line: string | null; lineAt: number | null }
 export interface CaptionDevice { name: string; isDefault: boolean }
@@ -82,6 +82,8 @@ export const bridge = {
   captionStop: (): Promise<CaptionStatus> => native
     ? invoke('caption_stop') : Promise.resolve({ state: 'idle', locale: 'zh-CN', message: null, lastError: null, startedAt: null, line: null, lineAt: null }),
   openUpdate: (): Promise<void> => native ? invoke('open_update_page') : Promise.resolve(requireNative()),
+  downloadUpdate: (): Promise<string> => native ? invoke('download_update') : Promise.resolve(requireNative()),
+  installUpdate: (path: string): Promise<void> => native ? invoke('install_update', { path }) : Promise.resolve(requireNative()),
   getIslandPreferences: (): Promise<IslandPreferences> => native ? invoke('island_get_preferences') : Promise.resolve({ swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }),
   setIslandPreferences: (preferences: IslandPreferences): Promise<IslandPreferences> => native ? invoke('island_set_preferences', { preferences }) : Promise.resolve(preferences),
   subscribe: async (onFiles: (paths: string[]) => void, onError: (message: string) => void, onExit: () => void, onDragging: (dragging: boolean) => void = () => {}, onCalendarTick: () => void = () => {}, onTrayAction: (action: TrayAction) => void | Promise<void> = () => {}): Promise<() => void> => {

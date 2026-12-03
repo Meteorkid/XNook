@@ -337,40 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleScrollEvent(_ event: NSEvent) {
-        guard let window = notchWindow else { return }
-
-        let mouseLocation = NSEvent.mouseLocation
-
-        if window.handleIslandSwipe(event) { return }
-        guard !window.isSwitchingApps, event.momentumPhase.isEmpty else { return }
-
-        // 2. 双指下滑展开面板
-        // 自然滚动开启时 deltaY 正值=手指下滑；关闭时 deltaY 负值=手指下滑
-        // 统一转换为物理手指方向：正值=手指向下
-        let physicalDeltaY = event.isDirectionInvertedFromDevice
-            ? event.scrollingDeltaY
-            : -event.scrollingDeltaY
-        guard UserDefaults.standard.bool(forKey: "scrollDownToExpandPanel"),
-              event.hasPreciseScrollingDeltas,
-              physicalDeltaY > NotchWindow.scrollExpandMinDelta
-        else { return }
-
-        guard let screen = window.screen else { return }
-
-        let screenTop = screen.frame.origin.y + screen.frame.height
-        let wf = window.frame
-
-        // 扩展检测区域：覆盖药丸水平范围 + 屏幕顶端
-        let hitFrame = NSRect(
-            x: wf.minX,
-            y: wf.minY,
-            width: wf.width,
-            height: max(wf.height, screenTop - wf.minY)
-        )
-
-        guard hitFrame.contains(mouseLocation) else { return }
-
-        NotificationCenter.default.post(name: .xnookScrollDown, object: nil)
+        notchWindow?.handleIslandScroll(event)
     }
 
     private func setupLinkedIslandPreviewService() {
@@ -413,8 +380,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = NotchWindow()
         notchWindow = window
         let hostView = NotchHostingView(
-            rootView: NotchContentView(onSizeChange: { [weak window] w, h in
-                window?.resizeToFit(contentWidth: w, contentHeight: h)
+            rootView: NotchContentView(onSizeChange: { [weak window] w, h, display in
+                window?.resizeToFit(contentWidth: w, contentHeight: h, display: display)
             }, notesManager: licenseRetainedNotesManager, activityCoordinator: activityCoordinator)
         )
         licenseRetainedNotesManager = nil

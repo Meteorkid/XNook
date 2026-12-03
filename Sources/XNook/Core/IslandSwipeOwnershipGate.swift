@@ -4,7 +4,7 @@ import Foundation
 struct IslandSwipeOwnershipGate {
     private let recheckInterval: TimeInterval = 0.1
     private var lastCheckedAt: TimeInterval?
-    private var ownsGesture = false
+    private(set) var ownsGesture = false
 
     mutating func canHandleEvent(
         isNewGesture: Bool,

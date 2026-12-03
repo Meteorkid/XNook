@@ -79,6 +79,10 @@ enum IslandMotion {
         preset(for: tier(forScreenWidth: width))
     }
 
+    /// 下滑已经给了明确的展开意图，减少回弹尾巴，让内容尽快就位。
+    static let scrollExpand = Spring(response: 0.24, dampingFraction: 0.84)
+    static let scrollExpandContentDuration: TimeInterval = 0.14
+
     // MARK: - 面板内部换页
 
     /// 概览 ↔ 单个模块（媒体 / 日历 / 笔记 / 文件）。

@@ -14,8 +14,6 @@ final class NotchWindow: NSPanel {
 
     private static let expandedPadding: CGFloat = 8
     private static let collapsedHitHeight: CGFloat = 32
-    /// 双指下滑展开的最小滚动距离，过滤触控板惯性残余
-    static let scrollExpandMinDelta: CGFloat = 2
 
     static func islandTopOffset(for _: NSScreen) -> CGFloat { 0 }
 
@@ -111,17 +109,22 @@ final class NotchWindow: NSPanel {
 
     /// 横滑切换手势识别器
     let swipeRecognizer = SwipeGestureRecognizer()
+    private var scrollExpandGesture = ScrollExpandGesture()
     private var swipeOwnershipGate = IslandSwipeOwnershipGate()
     /// 灵动岛当前状态（由 NotchContentView 同步）
     var islandState: IslandState = .collapsed {
         didSet {
-            if islandState != .collapsed { cancelIslandSwitchPreview(animated: false) }
+            if islandState != .collapsed {
+                scrollExpandGesture.suppressUntilNextGesture()
+                cancelIslandSwitchPreview(animated: false)
+            }
         }
     }
     /// 正在切换应用时临时禁用 activeSpaceDidChange 的自动显示
     var isSwitchingApps = false {
         didSet {
             if oldValue != isSwitchingApps { visibilityGeneration &+= 1 }
+            if isSwitchingApps { scrollExpandGesture.suppressUntilNextGesture() }
         }
     }
     /// 已让位给另一个灵动岛，收到显式显示命令前禁止自动显示
@@ -245,6 +248,7 @@ final class NotchWindow: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        scrollExpandGesture.reset()
         cancelHandoffPresentation(resetVisuals: false)
         super.orderOut(sender)
         handoffEnvironment.didHide?(self)
@@ -253,6 +257,7 @@ final class NotchWindow: NSPanel {
     }
 
     override func close() {
+        scrollExpandGesture.reset()
         hasPendingPanelReveal = false
         isClosed = true
         visibilityGeneration &+= 1
@@ -724,6 +729,41 @@ final class NotchWindow: NSPanel {
         }
     }
 
+    /// AppKit 分别把本应用与其他应用的滚动交给窗口和全局监听，两条入口共用一次判定。
+    @discardableResult
+    func handleIslandScroll(_ event: NSEvent, deliveredToWindow: Bool = false) -> Bool {
+        let horizontalHandled = handleIslandSwipe(event)
+        // 判轴期间，起步轻微偏横的手势仍可继续累计；横向一旦接管立即清空。
+        if horizontalHandled && (!swipeRecognizer.isDecidingAxis || isInteractiveSwitchPreviewActive) {
+            scrollExpandGesture.suppressUntilNextGesture()
+            return true
+        }
+        let hitFrame = NSRect(x: frame.minX, y: frame.minY, width: frame.width,
+            height: max(frame.height, (screen?.frame.maxY ?? frame.maxY) - frame.minY))
+        guard islandState == .collapsed, isVisible, !NSApp.isHidden, !isSwitchingApps,
+              !isTornDown, !isClosed, !isHiddenByUser, !isHiddenByIslandSwitch, !isDragging,
+              defaults.bool(forKey: "scrollDownToExpandPanel") else {
+            scrollExpandGesture.suppressUntilNextGesture()
+            return horizontalHandled
+        }
+        guard hitFrame.contains(pointerLocation()) else {
+            scrollExpandGesture.leaveHitRegion(isNewGesture: event.phase.contains(.began))
+            return horizontalHandled
+        }
+        // 不论自然滚动设置如何，正值都表示手指向下。
+        let downDelta = event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
+        let hasOwnership = deliveredToWindow || swipeOwnershipGate.ownsGesture
+        let shouldExpand = scrollExpandGesture.handle(deltaX: event.scrollingDeltaX, downDelta: downDelta,
+            isPrecise: event.hasPreciseScrollingDeltas, phase: event.phase,
+            momentumPhase: event.momentumPhase) {
+                // 本地事件已由 AppKit 命中，已判过的全局手势沿用横滑所有权。
+                !horizontalHandled && (hasOwnership || isFrontmostIslandWindow())
+            }
+        guard shouldExpand else { return horizontalHandled }
+        NotificationCenter.default.post(name: .xnookScrollDown, object: nil)
+        return true
+    }
+
     // MARK: - Screen Tracking
 
     private func followMouseIfScreenChanged() {
@@ -1064,6 +1104,7 @@ final class NotchWindow: NSPanel {
         guard islandState == .collapsed else {
             dragTracking = false
             isDragging = false
+            if event.type == .scrollWheel { scrollExpandGesture.suppressUntilNextGesture() }
             super.sendEvent(event)
             return
         }
@@ -1105,8 +1146,7 @@ final class NotchWindow: NSPanel {
             }
 
         case .scrollWheel:
-            if handleIslandSwipe(event) { return }
-            // 触控板双指下滑展开面板（由 AppDelegate 的全局监听器处理）
+            if handleIslandScroll(event, deliveredToWindow: true) { return }
             super.sendEvent(event)
 
         default:
@@ -1151,20 +1191,6 @@ final class NotchWindow: NSPanel {
 private class FlippedView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func scrollWheel(with event: NSEvent) {
-        let scrollEnabled = UserDefaults.standard.bool(forKey: "scrollDownToExpandPanel")
-        if scrollEnabled, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
-           let notchWindow = window as? NotchWindow, !notchWindow.isSwitchingApps {
-            let physicalDeltaY = event.isDirectionInvertedFromDevice
-                ? event.scrollingDeltaY
-                : -event.scrollingDeltaY
-            if physicalDeltaY > NotchWindow.scrollExpandMinDelta {
-                NotificationCenter.default.post(name: .xnookScrollDown, object: nil)
-            }
-        }
-        super.scrollWheel(with: event)
-    }
 }
 
 

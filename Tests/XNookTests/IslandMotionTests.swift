@@ -46,6 +46,15 @@ final class IslandMotionTests: XCTestCase {
         )
     }
 
+    func testScrollExpansionHasAShorterAndMoreDampedResponse() {
+        for tier in IslandMotion.Tier.allCases {
+            let standard = IslandMotion.preset(for: tier).expand
+            XCTAssertLessThan(IslandMotion.scrollExpand.response, standard.response)
+            XCTAssertGreaterThan(IslandMotion.scrollExpand.dampingFraction, standard.dampingFraction)
+        }
+        XCTAssertLessThan(IslandMotion.scrollExpandContentDuration, IslandMotion.scrollExpand.response)
+    }
+
     /// 低阻尼尾部震荡更久，结算时长应比临界阻尼更长，否则看门狗会过早触发。
     func testSettleDurationGrowsWithLowerDamping() {
         let bouncy = IslandMotion.Spring(response: 0.4, dampingFraction: 0.55)

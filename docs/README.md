@@ -1,0 +1,54 @@
+# XNook 文档索引
+
+按用途查阅项目资料。产品介绍见[中文 README](../README_zh.md)和[英文 README](../README.md)，截图与录屏见[媒体索引](../Assets/README.md)。
+
+## 产品与架构
+
+- [架构说明](ARCHITECTURE.md)
+- [使用工作流](WORKFLOWS.md)
+- [路线图](ROADMAP.md)
+- [功能对比](COMPARISON.md)
+- [2026 年 11 月竞品研究](COMPETITIVE-RESEARCH-2026-11.md)
+- [作品集资料](XNook-Portfolio.md)
+
+## 设计、验收与排障
+
+- [实施计划](plans/)
+- [设计方案](superpowers/specs/)
+- [功能验收记录](verification/)
+- [审查与排障记录](reviews/)
+- [2026-09-18 工作流验证](verification/2026-09-18-workflow-verification.md)
+- [2026-10-17 歌词排障](reviews/2026-10-17-lyrics-diagnosis.md)
+
+## 展示与比赛
+
+- [NookFlow 网页交互演示](../NookFlow-Proposal.html)
+- [Trae 初赛介绍文案](showcase/trae/2026-trae-initial-round-post.md)
+- [Trae 初赛提交材料](showcase/trae/2026-trae-initial-round-submission.md)
+- [截图与录屏](../Assets/README.md)
+
+## 实时字幕研究
+
+- [设计方案](LIVE-CAPTION-DESIGN.md)
+- [模型选择](LIVE-CAPTION-LLM-SELECTION.md)
+- [方法评审](LIVE-CAPTION-METHOD-REVIEW.md)
+- [新方法检索](LIVE-CAPTION-NEW-METHOD-SEARCH.md)
+- [流程方案](LIVE-CAPTION-OPTIMAL-PIPELINE.md)
+- [突破方向讨论](LIVE-CAPTION-BREAKTHROUGH-BRAINSTORM.md)
+
+## 专利研究与材料
+
+- [系统级字幕调度草稿](PATENT-DRAFT-系统级字幕调度.md)
+- [证据优先级链字幕调度母本](PATENT-APPLICATION-证据优先级链字幕调度.md)
+- [现有技术对照](PATENT-PRIOR-ART-MATRIX.md)
+- [专利工作目录](patent-work/)
+
+## 发布与平台记录
+
+- [版本发布与验证记录](releases/)
+- [授权协议与验证记录](licensing/README.md)
+- [Windows 设计与验证记录](windows/)
+
+## 本地材料
+
+[Trae 比赛原始素材](../trae比赛/)和[软著申请材料](../软著申请材料/)保留在项目本地目录，已由 Git 忽略，不进入仓库。这两个链接仅在保存了对应资料的本地副本中可用。

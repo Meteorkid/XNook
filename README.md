@@ -1,4 +1,4 @@
-[中文](README_zh.md) | English
+[中文](README_zh.md) | English | [Documentation index](docs/README.md) | [Media index](Assets/README.md)
 
 <p align="center">
   <img src="Assets/app-icon.png" width="128" alt="X Nook">

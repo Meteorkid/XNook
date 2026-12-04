@@ -6,9 +6,6 @@ struct MediaWidgetView: View {
     var isDetail = false
     var onShowAll: (() -> Void)?
     var availableHeight: CGFloat? = nil
-    /// 转场交接时先把 ambient 压到 0，再淡入；否则英雄层单色底板和真实模块的
-    /// 取色底板会在硬切那一拍整块变亮。
-    var ambientOpacity: Double = 1
     @State private var showsLyricsDetails = false
     @State private var seekInteraction = MediaSeekInteraction()
     @Environment(\.mediaSeekInteractionEnabled) private var seekInteractionEnabled
@@ -17,8 +14,6 @@ struct MediaWidgetView: View {
     @AppStorage("reduceMotion") private var reduceMotion = SettingsDefaults.bool(for: "reduceMotion")
     @AppStorage("showLyrics") private var showLyrics = SettingsDefaults.bool(for: "showLyrics")
     @AppStorage("mediaAmbientStyle") private var ambientStyle = SettingsDefaults.string(for: "mediaAmbientStyle")
-
-    static let partSpace = "mediaWidgetPartSpace"
 
     private var shouldReduceMotion: Bool { reduceMotion || systemReduceMotion }
     private var title: String { mediaManager.currentTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -45,7 +40,6 @@ struct MediaWidgetView: View {
                 .expandedPanelDebugFrame(id: "mediaWidgetContent")
         }
         .frame(maxWidth: .infinity)
-        .coordinateSpace(name: Self.partSpace)
         .foregroundStyle(.primary)
         .background {
             GeometryReader { geometry in
@@ -57,7 +51,6 @@ struct MediaWidgetView: View {
                     .frame(width: geometry.size.width + padding * 2, height: geometry.size.height + padding * 2)
                     .clipShape(RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet))
                     .offset(x: -padding, y: -padding)
-                    .opacity(ambientOpacity)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -95,7 +88,6 @@ struct MediaWidgetView: View {
         }
         .font(.system(size: 13))
         .frame(height: 24)
-        .mediaPartFrame(.header, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetHeader")
     }
 
@@ -147,7 +139,6 @@ struct MediaWidgetView: View {
                     .accessibilityLabel(title.isEmpty ? L10n.noTrack : title)
             }
         }
-        .mediaPartFrame(.artwork, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetArtwork")
         .expandedPanelDebugFrame(id: "gridWidgetMediaArtwork")
     }
@@ -180,7 +171,6 @@ struct MediaWidgetView: View {
                 .expandedPanelDebugFrame(id: "mediaWidgetArtist")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .mediaPartFrame(.info, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetInfo")
         .expandedPanelDebugFrame(id: "gridWidgetMediaTrack")
     }
@@ -209,7 +199,6 @@ struct MediaWidgetView: View {
         .foregroundStyle(.primary)
         .disabled(mediaManager.isWaitingForPreferredSource)
         .opacity(mediaManager.isWaitingForPreferredSource ? 0.4 : 1)
-        .mediaPartFrame(.controls, isDetail: isDetail)
         .expandedPanelDebugFrame(id: "mediaWidgetControls")
         .expandedPanelDebugFrame(id: "gridWidgetMediaControls")
     }
@@ -356,59 +345,33 @@ struct MediaWidgetView: View {
         .expandedPanelDebugFrame(id: "mediaWidgetEmptyState")
     }
 
+    @ViewBuilder
     private var artworkView: some View {
-        MediaArtworkThumbnail(
-            artwork: mediaManager.currentArtwork,
-            sourceIcon: mediaManager.sourceIcon,
-            artworkVersion: mediaManager.artworkVersion
-        )
-    }
-}
-
-/// 100pt 封面/来源图标占位。媒体卡和换页英雄层共用同一份绘制，避免转场中封面
-/// 从圆形裁切、阴影或占位样式上出现第二种版本。
-struct MediaArtworkThumbnail: View {
-    let artwork: NSImage?
-    let sourceIcon: NSImage?
-    let artworkVersion: Int
-
-    var body: some View {
-        Group {
-            if let artwork {
-                Image(nsImage: artwork)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .id(artworkVersion)
-            } else if let sourceIcon {
-                Image(nsImage: sourceIcon)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .id(artworkVersion)
-            } else {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.primary.opacity(0.06))
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: 28))
-                            .foregroundStyle(Color.primary.opacity(0.45))
-                    )
-            }
-        }
-        .frame(width: 100, height: 100)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-private extension View {
-    /// 只在媒体卡内部量局部坐标，外层 `CardMorphIn` 的缩放不会污染这里。
-    func mediaPartFrame(_ part: MediaCardPart, isDetail: Bool) -> some View {
-        background {
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: MediaCardPartFrameKey.self,
-                    value: [isDetail: [part: geometry.frame(in: .named(MediaWidgetView.partSpace))]]
+        if let artwork = mediaManager.currentArtwork {
+            Image(nsImage: artwork)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 100, height: 100)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .id(mediaManager.artworkVersion)
+        } else if let icon = mediaManager.sourceIcon {
+            // 播放器不提供封面时用来源应用图标占位：比一块灰底更像个"正在播放"的东西，
+            // 也顺带告诉用户声音是从哪个应用出来的。
+            Image(nsImage: icon)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 100, height: 100)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .id(mediaManager.artworkVersion)
+        } else {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.primary.opacity(0.06))
+                .frame(width: 100, height: 100)
+                .overlay(
+                    Image(systemName: "music.note")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Color.primary.opacity(0.45))
                 )
-            }
         }
     }
 }

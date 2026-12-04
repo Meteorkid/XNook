@@ -50,7 +50,7 @@ final class WorkflowPreviewTests: XCTestCase {
             cardMorph: PanelCardMorphStore(),
             calendarRecenterTrigger: .constant(0),
             enabledWidgets: enabledWidgets,
-            panelWidth: size.width, panelDisplayWidth: size.width,
+            panelWidth: size.width,
             mediaManager: fixture.media,
             calendarManager: fixture.calendar,
             notesManager: fixture.notes,

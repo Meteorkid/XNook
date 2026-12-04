@@ -781,7 +781,7 @@ private struct WorkflowPanelPreview: View {
         ExpandedPanelView(selectedWidget: $model.selected,
             cardMorph: PanelCardMorphStore(),
             calendarRecenterTrigger: .constant(0),
-            enabledWidgets: model.widgets, panelWidth: model.width, panelDisplayWidth: model.width, mediaManager: fixture.media,
+            enabledWidgets: model.widgets, panelWidth: model.width, mediaManager: fixture.media,
             calendarManager: fixture.calendar, notesManager: fixture.notes, trayManager: fixture.tray,
             focusSessionManager: fixture.focus, showHistory: true, historyDisplayLimit: historyLimit,
             onCreateLinkedNote: { XCTFail("渲染不得创建笔记"); return false },

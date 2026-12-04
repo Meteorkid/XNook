@@ -337,7 +337,6 @@ struct PanelDashboardGrid<Content: View>: View {
     let isEditing: Bool
     let summary: (PanelModuleID) -> String
     var moduleFill: Color? = nil
-    var moduleOpacity: (PanelModuleID) -> Double = { _ in 1 }
     var fitsContent = false
     @ViewBuilder let content: (PanelModulePlacement, CGSize) -> Content
     @Environment(\.colorScheme) private var colorScheme
@@ -379,7 +378,6 @@ struct PanelDashboardGrid<Content: View>: View {
                 .overlay(alignment: .bottomTrailing) {
                     if isEditing { resizeHandle(item).padding(8) }
                 }
-                .opacity(moduleOpacity(item.id))
                 .layoutValue(key: PanelDashboardModuleKey.self, value: item.id)
                 .expandedPanelDebugFrame(id: "panelModule-\(item.id.rawValue)")
             }

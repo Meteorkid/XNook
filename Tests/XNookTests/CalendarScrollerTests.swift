@@ -7,6 +7,55 @@ import XCTest
 /// XNOOK_RENDER_UI=1 swift test --filter CalendarScrollerTests
 @MainActor
 final class CalendarScrollerTests: XCTestCase {
+    func testFirstVisibleDateStripIsAlreadyCenteredOnSelection() throws {
+        try requireRendering()
+        for isDetail in [false, true] {
+            try withCalendar(isDetail: isDetail, settleInitially: false) { host, window, _, manager in
+                let selected = manager.displayedDate
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: L10n.isChinese ? "zh_CN" : "en_US")
+                formatter.dateStyle = .full
+                let label = formatter.string(from: selected)
+                var initialSamples: [(alpha: CGFloat, centerOffset: CGFloat)] = []
+
+                // 在日期条执行排队的首帧定位之前采样，避免只检查最终稳定的画面。
+                @MainActor func sample(_ scroll: NSScrollView) {
+                    guard scroll.contentSize.width > 0,
+                          let stack = scroll.documentView,
+                          let button = stack.subviews.compactMap({ $0 as? NSButton })
+                            .first(where: { $0.accessibilityLabel() == label }),
+                          button.frame.width > 0 else { return }
+                    initialSamples.append((scroll.alphaValue, button.frame.midX - scroll.contentView.bounds.midX))
+                }
+
+                let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification,
+                    object: nil, queue: nil) { notification in
+                    guard Thread.isMainThread else { return }
+                    MainActor.assumeIsolated {
+                        guard let clip = notification.object as? NSClipView,
+                              clip.window === window,
+                              let scroll = clip.enclosingScrollView else { return }
+                        sample(scroll)
+                    }
+                }
+                defer { NotificationCenter.default.removeObserver(observer) }
+
+                host.layoutSubtreeIfNeeded()
+                if let scroll = try? dateScroller(in: host) { sample(scroll) }
+                settle(host)
+
+                let scroll = try dateScroller(in: host)
+                XCTAssertFalse(initialSamples.isEmpty, "必须捕捉原生日期条的初始有效布局")
+                for initial in initialSamples where initial.alpha > 0.01 {
+                    XCTAssertEqual(initial.centerOffset, 0, accuracy: 0.5,
+                                   "日期条可见前必须已定位，不应先闪出缓冲区首日，详情 \(isDetail)")
+                }
+                XCTAssertEqual(scroll.alphaValue, 1, accuracy: 0.01, "定位后应立即显示日期条")
+                try assertCenteredSelection(selected, manager: manager, scroll: scroll)
+            }
+        }
+    }
+
     func testNativeViewportScrollingContinuesAcrossMonthBoundaries() throws {
         try requireRendering()
         for isDetail in [false, true] {
@@ -14,7 +63,7 @@ final class CalendarScrollerTests: XCTestCase {
                 try withCalendar(isDetail: isDetail, initialDayOffset: 0) { host, _, _, manager in
                     let scroll = try dateScroller(in: host)
                     let originalClip = scroll.contentView
-                    let originalStack = try XCTUnwrap(scroll.documentView as? NSStackView)
+                    let originalStack = try XCTUnwrap(scroll.documentView)
                     let outerScroll = try XCTUnwrap(scroll.enclosingScrollView)
                     let outerOrigin = outerScroll.contentView.bounds.origin
                     let today = manager.displayedDate
@@ -38,7 +87,7 @@ final class CalendarScrollerTests: XCTestCase {
                         XCTAssertTrue(scroll.contentView === originalClip)
                         XCTAssertTrue(scroll.documentView === originalStack,
                                       "日期窗口滑移应保留原生文档视图")
-                        XCTAssertEqual(originalStack.arrangedSubviews.count, 181,
+                        XCTAssertEqual(originalStack.subviews.count, 181,
                                        "连续滚动不能让日期窗口无限增长")
                         guard !Calendar.current.isDate(manager.displayedDate, inSameDayAs: previous) else {
                             XCTFail("连续横滚在第 \(step) 步停止选日：\(manager.displayedDate)，方向 \(direction)，详情 \(isDetail)，origin=\(scroll.contentView.bounds.origin.x)，viewport=\(scroll.contentSize.width)")
@@ -251,7 +300,7 @@ final class CalendarScrollerTests: XCTestCase {
         _ = NSApplication.shared
     }
 
-    private func withCalendar(isDetail: Bool, initialDayOffset: Int = 5,
+    private func withCalendar(isDetail: Bool, initialDayOffset: Int = 5, settleInitially: Bool = true,
                               verify: (NSView, NSWindow, CalendarScrollerTestModel, CalendarManager) throws -> Void) throws {
         let originalArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         var arguments = originalArguments
@@ -271,23 +320,24 @@ final class CalendarScrollerTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.contentView = nil; window.close(); manager.stopMonitoring() }
-        settle(host)
+        if settleInitially { settle(host) }
         XCTAssertFalse(window.isVisible)
         try verify(host, window, model, manager)
     }
 
     private func dateScroller(in host: NSView) throws -> NSScrollView {
         try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }
-            .first { $0.documentView is NSStackView }, "概览与详情都必须有原生日期滚动条")
+            .first { $0.documentView?.identifier?.rawValue == "calendarDateDocument" },
+            "概览与详情都必须有原生日期滚动条")
     }
 
     private func dateButton(for date: Date, in scroll: NSScrollView) throws -> NSButton {
-        let stack = try XCTUnwrap(scroll.documentView as? NSStackView)
+        let stack = try XCTUnwrap(scroll.documentView)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: L10n.isChinese ? "zh_CN" : "en_US")
         formatter.dateStyle = .full
         let label = formatter.string(from: date)
-        return try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }
+        return try XCTUnwrap(stack.subviews.compactMap { $0 as? NSButton }
             .first { $0.accessibilityLabel() == label }, "日期条缺少日期 \(label)")
     }
 
@@ -303,8 +353,8 @@ final class CalendarScrollerTests: XCTestCase {
         XCTAssertTrue(Calendar.current.isDate(manager.displayedDate, inSameDayAs: date),
                       "布局或程序定位后的原生滚动必须保持预期选日", file: file, line: line)
         let button = try dateButton(for: date, in: scroll)
-        let stack = try XCTUnwrap(scroll.documentView as? NSStackView)
-        XCTAssertEqual(stack.arrangedSubviews.count, 181,
+        let stack = try XCTUnwrap(scroll.documentView)
+        XCTAssertEqual(stack.subviews.count, 181,
                        "外部选日、缩放和回今天都应保持日期窗口有界", file: file, line: line)
         XCTAssertEqual(button.frame.midX, scroll.contentView.bounds.midX, accuracy: 0.5,
                        "布局或程序定位后应以所选日期居中", file: file, line: line)

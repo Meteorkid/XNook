@@ -221,9 +221,11 @@ final class PanelGridNativeTests: XCTestCase {
         fixture.defaults.set(try JSONEncoder().encode(Set(["media", "calendar", "tray"])), forKey: "enabledWidgets")
         let store = PanelLayoutStore(defaults: fixture.defaults)
         try withHost(fixture: fixture, store: store, scheme: .dark) { host, window, model, record in
+            XCTAssertNil(record.frames["panelModule-notes"], "隐藏的笔记组件不应挂载或参与布局")
             model.editRequest = 1
             settle(host)
             resizeForEvidence(host, window: window, model: model, record: record, width: 800)
+            XCTAssertNil(record.frames["panelModule-notes"], "编辑模式只在恢复工具栏显示隐藏组件")
             XCTAssertNotNil(record.frames["panelLayoutHiddenModules"])
             assertContained(try XCTUnwrap(record.frames["panelLayoutShow-notes"]),
                 in: try XCTUnwrap(record.frames["panelLayoutEditor"]), name: "show hidden notes")

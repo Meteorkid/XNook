@@ -59,6 +59,25 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(scene.closeCount, 0)
     }
 
+    func testReusedSettingsWindowFitsWithinTheScreenAfterRestoringAnOverhangingFrame() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.screens.max { $0.frame.maxX < $1.frame.maxX })
+        let visible = screen.visibleFrame
+        guard visible.width >= 560, visible.height >= 500 else { throw XCTSkip("需要足够大的测试屏幕") }
+        let delegate = AppDelegate()
+        let scene = makeWindow()
+        defer { scene.close() }
+        delegate.registerSettingsWindow(scene)
+        scene.setFrame(NSRect(x: visible.maxX - 200, y: visible.midY - 250, width: 560, height: 500), display: false)
+        XCTAssertGreaterThan(scene.frame.maxX, visible.maxX)
+
+        XCTAssertTrue(delegate.settingsWindowForPresentation() === scene)
+
+        XCTAssertTrue(visible.contains(scene.frame))
+        XCTAssertEqual(scene.frame.width, 560, accuracy: 1)
+        XCTAssertEqual(scene.frame.height, 500, accuracy: 1)
+    }
+
     func testWindowReaderRegistersOnAttachmentWithoutClearingOnDetach() {
         _ = NSApplication.shared
         let delegate = AppDelegate()

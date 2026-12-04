@@ -42,6 +42,7 @@ final class CalendarManager {
     private let requestFullAccess: () async throws -> Bool
     private let didRefreshAuthorization: @MainActor () -> Void
     private var monitoringStopped = false
+    private var hasRefreshed = false
 
     init(
         eventStore: EKEventStore = EKEventStore(),
@@ -85,9 +86,13 @@ final class CalendarManager {
         }
     }
 
-    /// 展开时仅检查现有权限，不重复弹出系统授权对话框。
+    /// 概览和详情共享日历数据。换页时只在权限或日期变化后重新读取日程。
     func ensureAccess() {
-        refresh()
+        guard !monitoringStopped else { return }
+        let status = readAuthorization()
+        let date = now()
+        guard !hasRefreshed || status != authorizationStatus || !calendar.isDate(currentDate, inSameDayAs: date) else { return }
+        refresh(authorization: status, date: date)
     }
 
     func stopMonitoring() {
@@ -98,13 +103,17 @@ final class CalendarManager {
 
     func refresh() {
         guard !monitoringStopped else { return }
-        let date = now()
+        refresh(authorization: readAuthorization(), date: now())
+    }
+
+    private func refresh(authorization: EKAuthorizationStatus, date: Date) {
+        hasRefreshed = true
         if calendar.isDate(displayedDate, inSameDayAs: currentDate),
            !calendar.isDate(currentDate, inSameDayAs: date) {
             displayedDate = date
         }
         currentDate = date
-        authorizationStatus = readAuthorization()
+        authorizationStatus = authorization
         hasAccess = authorizationStatus == .fullAccess
         guard hasAccess else {
             calendars = []

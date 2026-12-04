@@ -82,10 +82,12 @@ final class PanelExpansionNativeTests: XCTestCase {
         let taskInbox = PendingTaskCoordinator(pending: PendingTaskManager(
             storageURL: fixture.directory.appendingPathComponent("pending.json")), focus: fixture.focus)
         var requestedSize: CGSize?
+        var sizeUpdates: [(width: CGFloat, synchronousDisplay: Bool)] = []
         var viewport: CGRect?
         var visibleWidths: [CGFloat] = []
-        let panel = NotchContentView(onSizeChange: { width, height, _ in
+        let panel = NotchContentView(onSizeChange: { width, height, display in
             requestedSize = CGSize(width: width, height: height)
+            sizeUpdates.append((width, display))
         },
             mediaManager: fixture.media, calendarManager: fixture.calendar, notesManager: fixture.notes,
             trayManager: fixture.tray, focusSessionManager: fixture.focus,
@@ -124,6 +126,10 @@ final class PanelExpansionNativeTests: XCTestCase {
         try await waitUntil { (viewport?.height ?? 0) > collapsedSize.height && (viewport?.width ?? 0) > collapsedSize.width }
         let expandedWidth = try XCTUnwrap(viewport?.width)
         XCTAssertGreaterThan(expandedWidth, collapsedSize.width)
+        let expandedUpdates = sizeUpdates.filter { $0.width > collapsedSize.width }
+        XCTAssertFalse(expandedUpdates.isEmpty)
+        XCTAssertTrue(expandedUpdates.allSatisfy { !$0.synchronousDisplay },
+                      "展开和正文适配都应让 AppKit 在常规绘制周期更新")
 
         NotificationCenter.default.post(name: .xnookCollapse, object: nil)
         try await waitUntil { viewport == nil }
@@ -135,5 +141,82 @@ final class PanelExpansionNativeTests: XCTestCase {
         #else
         throw XCTSkip("面板几何探针只在 Debug 构建可用")
         #endif
+    }
+
+    func testExpansionMorphMaintainsTheScreenCenter() async throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证原生居中展开")
+        }
+        _ = NSApplication.shared
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            throw XCTSkip("系统已启用减少动态效果，无法采样展开中间帧")
+        }
+        let fixture = try WorkflowPreviewFixture(historyCount: 0, trayFileCount: 0, calendarEventTitles: [])
+        defer { fixture.cleanUp() }
+        fixture.defaults.set(false, forKey: "reduceMotion")
+        fixture.defaults.set(false, forKey: "hoverToExpandPanel")
+        fixture.defaults.set(false, forKey: "showLiveCaptions")
+        fixture.defaults.set(620.0, forKey: "panelWidth")
+        fixture.defaults.set(false, forKey: "panelAutoSize")
+
+        let window = NotchWindow(defaults: fixture.defaults, markVisible: {}, onExplicitShow: {})
+        NSWorkspace.shared.notificationCenter.removeObserver(window)
+        defer { window.close() }
+        let container = try XCTUnwrap(window.contentView)
+        var requestedWidth: CGFloat?
+        let taskInbox = PendingTaskCoordinator(pending: PendingTaskManager(
+            storageURL: fixture.directory.appendingPathComponent("pending.json")), focus: fixture.focus)
+        let view = NotchContentView(onSizeChange: { [weak window] width, height, display in
+            requestedWidth = width
+            window?.resizeToFit(contentWidth: width, contentHeight: height, display: display)
+        }, mediaManager: fixture.media, calendarManager: fixture.calendar, notesManager: fixture.notes,
+            trayManager: fixture.tray, focusSessionManager: fixture.focus, enabledWidgets: [.media, .calendar, .tray],
+            taskInbox: taskInbox)
+            .defaultAppStorage(fixture.defaults)
+        let host = NotchHostingView(rootView: view)
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        host.sizingOptions = []
+        container.addSubview(host)
+        defer { host.removeFromSuperview() }
+
+        func findShell(in view: NSView) -> IslandSwitchBackgroundHost? {
+            if let shell = view as? IslandSwitchBackgroundHost { return shell }
+            return view.subviews.lazy.compactMap { findShell(in: $0) }.first
+        }
+        let mountDeadline = ProcessInfo.processInfo.systemUptime + 2
+        while (!window.isCollapsedPreviewReady || findShell(in: host) == nil),
+              ProcessInfo.processInfo.systemUptime < mountDeadline {
+            container.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(window.isCollapsedPreviewReady)
+        let shell = try XCTUnwrap(findShell(in: host))
+        func screenFrame() -> CGRect {
+            window.convertToScreen(shell.convert(shell.bounds, to: nil))
+        }
+        let source = screenFrame()
+        XCTAssertGreaterThan(source.width, 0)
+
+        NotificationCenter.default.post(name: .xnookScrollDown, object: nil)
+        let destinationWidth = try XCTUnwrap(requestedWidth)
+        XCTAssertGreaterThan(destinationWidth, source.width + 10)
+        // 原生窗口已加宽并左移，药丸自身应留在屏幕中点，不能随窗口左边移动。
+        XCTAssertEqual(screenFrame().midX, source.midX, accuracy: 1)
+
+        var sampledIntermediateFrame = false
+        var frame = screenFrame()
+        let animationDeadline = ProcessInfo.processInfo.systemUptime + 2
+        while frame.width < destinationWidth - 1, ProcessInfo.processInfo.systemUptime < animationDeadline {
+            try await Task.sleep(for: .milliseconds(5))
+            frame = screenFrame()
+            XCTAssertEqual(frame.midX, source.midX, accuracy: 1)
+            if frame.width > source.width + 1, frame.width < destinationWidth - 1 {
+                sampledIntermediateFrame = true
+            }
+        }
+        XCTAssertTrue(sampledIntermediateFrame, "必须采到展开中的实际原生背景尺寸")
+        XCTAssertGreaterThanOrEqual(frame.width, destinationWidth - 1)
+        XCTAssertFalse(window.isVisible)
     }
 }

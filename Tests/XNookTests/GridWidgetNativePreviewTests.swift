@@ -42,7 +42,7 @@ final class GridWidgetNativePreviewTests: XCTestCase {
                                 let dates = try XCTUnwrap(record.frames["expandedPanelCalendarDates"])
                                 XCTAssertEqual(dates.height, 40, accuracy: 0.5)
                                 let scroll = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }
-                                    .first { $0.documentView is NSStackView })
+                                    .first { $0.documentView?.identifier?.rawValue == "calendarDateDocument" })
                                 XCTAssertEqual(scroll.frame.width, width - 24 - 44, accuracy: 0.5)
                                 for identifier in ["calendarPreviousDates", "calendarNextDates"] {
                                     let arrow = try XCTUnwrap(record.frames[identifier])
@@ -83,7 +83,7 @@ final class GridWidgetNativePreviewTests: XCTestCase {
                 }
                 if isDetail {
                     let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }
-                        .first { $0.documentView is NSStackView })
+                        .first { $0.documentView?.identifier?.rawValue == "calendarDateDocument" })
                     let origin = scrollView.contentView.bounds.origin
                     scrollView.contentView.scroll(to: CGPoint(x: origin.x - 72, y: origin.y))
                     scrollView.reflectScrolledClipView(scrollView.contentView)

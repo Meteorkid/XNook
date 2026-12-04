@@ -79,9 +79,9 @@ enum IslandMotion {
         preset(for: tier(forScreenWidth: width))
     }
 
-    /// 下滑已经给了明确的展开意图，减少回弹尾巴，让内容尽快就位。
-    static let scrollExpand = Spring(response: 0.24, dampingFraction: 0.84)
-    static let scrollExpandContentDuration: TimeInterval = 0.14
+    /// 点击和滑动使用较高阻尼，减少面板展开后的细碎回弹。
+    static let directExpansion = Spring(response: 0.24, dampingFraction: 0.84)
+    static let directExpansionContentDuration: TimeInterval = 0.14
 
     // MARK: - 面板内部换页
 

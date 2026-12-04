@@ -281,6 +281,8 @@ private struct CalendarScroller: NSViewRepresentable {
         scrollView.hasVerticalScroller = false
         scrollView.drawsBackground = false
         scrollView.autohidesScrollers = true
+        // 选中日期定位之前，默认视口会露出缓冲区首日。
+        scrollView.alphaValue = 0
         context.coordinator.updateDateWindow(scrollView, centeredOn: selectedDate)
         scrollView.contentView.postsBoundsChangedNotifications = true
         // 缩窄时 AppKit 可能只发 frame 通知，不能等第一次用户滚动才发现宽度变化。
@@ -351,32 +353,34 @@ private struct CalendarScroller: NSViewRepresentable {
             let stack = (scrollView.documentView as? DateStackView) ?? DateStackView()
             let oldOrigin = scrollView.contentView.bounds.origin
             let oldAnchorX = anchor?.frame.minX
-            let existing = Dictionary(uniqueKeysWithValues: stack.arrangedSubviews.compactMap { view -> (Date, DateCell)? in
-                guard let cell = view as? DateCell else { return nil }
-                return (cell.date, cell)
-            })
+            let existing = Dictionary(uniqueKeysWithValues: stack.cells.map { ($0.date, $0) })
             let retainedDates = Set(dates)
             for (date, cell) in existing where !retainedDates.contains(date) {
-                stack.removeArrangedSubview(cell)
                 cell.removeFromSuperview()
             }
-            stack.orientation = .horizontal
-            stack.spacing = 6
-            let verticalInset: CGFloat = parent.isCompact ? 0 : 4
-            stack.edgeInsets = NSEdgeInsets(top: verticalInset, left: 12, bottom: verticalInset, right: 12)
-            for (index, date) in dates.enumerated() {
+            let locale = Locale(identifier: L10n.isChinese ? "zh_CN" : "en_US")
+            let weekdayFormatter = DateFormatter()
+            weekdayFormatter.locale = locale
+            weekdayFormatter.dateFormat = "E"
+            let accessibilityFormatter = DateFormatter()
+            accessibilityFormatter.locale = locale
+            accessibilityFormatter.dateStyle = .full
+            let cells = dates.enumerated().map { index, date in
                 let isToday = Calendar.current.isDate(date, inSameDayAs: parent.today)
-                let cell = existing[date] ?? DateCell(date: date, isToday: isToday, index: index)
+                let cell = existing[date] ?? DateCell(date: date, isToday: isToday, index: index,
+                    weekday: weekdayFormatter.string(from: date), accessibilityTitle: accessibilityFormatter.string(from: date))
                 cell.index = index
                 cell.isToday = isToday
                 cell.target = self
                 cell.action = #selector(cellClicked(_:))
-                if cell.superview == nil { stack.insertArrangedSubview(cell, at: index) }
+                return cell
             }
             renderedDates = dates
-            stack.frame = NSRect(x: 0, y: 0, width: CGFloat(dates.count) * 36 + 18,
-                                 height: 40 + verticalInset * 2)
-            if scrollView.documentView !== stack { scrollView.documentView = stack }
+            stack.placeCells(cells, isCompact: parent.isCompact)
+            if scrollView.documentView !== stack {
+                stack.identifier = NSUserInterfaceItemIdentifier("calendarDateDocument")
+                scrollView.documentView = stack
+            }
             stack.layoutSubtreeIfNeeded()
             if let anchor, let oldAnchorX, anchor.superview === stack {
                 // 平移日期缓冲后补偿同一天的布局位移，保留手势中的小数偏移而不吸附居中。
@@ -386,7 +390,7 @@ private struct CalendarScroller: NSViewRepresentable {
                 scrollView.reflectScrolledClipView(scrollView.contentView)
             }
             lastIndex = dates.firstIndex { Calendar.current.isDate($0, inSameDayAs: lastSelectedDate) } ?? -1
-            for case let cell as DateCell in stack.arrangedSubviews {
+            for cell in stack.cells {
                 cell.updateMagnify(centerIndex: lastIndex, reduceMotion: parent.reduceMotion)
             }
             _ = scrollState.update(scrollView.contentView.bounds)
@@ -399,7 +403,7 @@ private struct CalendarScroller: NSViewRepresentable {
 
         func centerCell(in scrollView: NSScrollView) -> DateCell? {
             let center = scrollView.contentView.bounds.midX
-            return (scrollView.documentView as? DateStackView)?.arrangedSubviews.compactMap { $0 as? DateCell }
+            return (scrollView.documentView as? DateStackView)?.cells
                 .min { abs($0.frame.midX - center) < abs($1.frame.midX - center) }
         }
 
@@ -416,6 +420,7 @@ private struct CalendarScroller: NSViewRepresentable {
         }
 
         func scrollToDate(_ scrollView: NSScrollView, date: Date, animated: Bool) {
+            guard scrollView.contentSize.width > 0 else { return }
             // 即使布局重建后目标不再存在，也不能把日期条永久留在“程序滚动中”。
             isProgrammaticScroll = false
             programmaticScrollID += 1
@@ -431,16 +436,16 @@ private struct CalendarScroller: NSViewRepresentable {
             guard !isInvalidated,
                   let index = renderedDates.firstIndex(where: { Calendar.current.isDate($0, inSameDayAs: date) }),
                   let stack = scrollView.documentView as? DateStackView,
-                  stack.arrangedSubviews.indices.contains(index) else { return }
+                  stack.cells.indices.contains(index) else { return }
             stack.layoutSubtreeIfNeeded()
             isProgrammaticScroll = true
             let scrollID = programmaticScrollID
             lastIndex = index
             select(index, in: scrollView, animated: animated)
-            let offset = stack.arrangedSubviews[index].frame.midX - scrollView.contentSize.width / 2
+            let offset = stack.cells[index].frame.midX - scrollView.contentSize.width / 2
             let maxOffset = max(0, stack.bounds.width - scrollView.contentSize.width)
             let point = NSPoint(x: min(max(0, offset), maxOffset), y: 0)
-            if animated && !parent.reduceMotion {
+            if animated && !parent.reduceMotion && scrollView.alphaValue > 0 {
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0.25
                     context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -455,6 +460,7 @@ private struct CalendarScroller: NSViewRepresentable {
                 scrollView.contentView.scroll(to: point)
                 scrollView.reflectScrolledClipView(scrollView.contentView)
                 isProgrammaticScroll = false
+                if scrollView.alphaValue == 0 { scrollView.alphaValue = 1 }
             }
             _ = scrollState.update(scrollView.contentView.bounds)
         }
@@ -472,7 +478,7 @@ private struct CalendarScroller: NSViewRepresentable {
             }
             guard !isProgrammaticScroll, change == .scroll else { return }
             let center = clipView.bounds.midX
-            guard let index = stack.arrangedSubviews.enumerated().min(by: {
+            guard let index = stack.cells.enumerated().min(by: {
                 abs($0.element.frame.midX - center) < abs($1.element.frame.midX - center)
             })?.offset else { return }
             if index != lastIndex {
@@ -481,10 +487,11 @@ private struct CalendarScroller: NSViewRepresentable {
             }
             // 在耗尽可滚动空间之前补齐两侧日期；同一个日期内的细小滚动也检查边缘。
             let margin = max(14 * 36, clipView.bounds.width)
-            if clipView.bounds.minX < margin || stack.bounds.maxX - clipView.bounds.maxX < margin,
-               let anchor = stack.arrangedSubviews[index] as? DateCell,
-               CalendarManager.visibleDates(centeredOn: anchor.date) != renderedDates {
-                updateDateWindow(scrollView, centeredOn: anchor.date, preserving: anchor)
+            if clipView.bounds.minX < margin || stack.bounds.maxX - clipView.bounds.maxX < margin {
+                let anchor = stack.cells[index]
+                if CalendarManager.visibleDates(centeredOn: anchor.date) != renderedDates {
+                    updateDateWindow(scrollView, centeredOn: anchor.date, preserving: anchor)
+                }
             }
         }
 
@@ -495,7 +502,7 @@ private struct CalendarScroller: NSViewRepresentable {
             lastSelectedDate = date
             if !Calendar.current.isDate(parent.selectedDate, inSameDayAs: date) { parent.selectedDate = date }
             if parent.centeredDate != date { parent.centeredDate = date }
-            for case let cell as DateCell in stack.arrangedSubviews {
+            for cell in stack.cells {
                 cell.updateMagnify(centerIndex: index, animated: animated && !parent.reduceMotion, reduceMotion: parent.reduceMotion)
             }
         }
@@ -504,23 +511,38 @@ private struct CalendarScroller: NSViewRepresentable {
 
 // MARK: - DateStackView
 
-private class DateStackView: NSStackView {
+private class DateStackView: NSView {
     override var isFlipped: Bool { true }
+    private(set) var cells: [DateCell] = []
+
+    func placeCells(_ cells: [DateCell], isCompact: Bool) {
+        self.cells = cells
+        let inset: CGFloat = isCompact ? 0 : 4
+        // 日期按钮等宽，固定位置也方便滑移缓冲区时精确保留视口偏移。
+        for (index, cell) in cells.enumerated() {
+            cell.frame = NSRect(x: 12 + CGFloat(index) * 36, y: inset, width: 30, height: 40)
+            if cell.superview == nil { addSubview(cell) }
+        }
+        frame = NSRect(x: 0, y: 0, width: CGFloat(cells.count) * 36 + 18, height: 40 + inset * 2)
+        // 向前补入日期时，其 AppKit 子视图插入顺序不同于日期顺序。
+        setAccessibilityChildren(cells)
+    }
 }
 
 // MARK: - DateCell
 
 private class DateCell: NSButton {
     let date: Date
-    var isToday: Bool
+    var isToday: Bool { didSet { if oldValue != isToday { updateColors() } } }
     var index: Int
 
     private let weekdayLabel = NSTextField(labelWithString: "")
     private let dayLabel = NSTextField(labelWithString: "")
     private let highlightLayer = CALayer()
     private var isCentered = false
+    private var appliedScale: CGFloat = 1
 
-    init(date: Date, isToday: Bool, index: Int) {
+    init(date: Date, isToday: Bool, index: Int, weekday: String, accessibilityTitle: String) {
         self.date = date
         self.isToday = isToday
         self.index = index
@@ -541,41 +563,19 @@ private class DateCell: NSButton {
         weekdayLabel.font = .systemFont(ofSize: 11, weight: .medium)
         weekdayLabel.alignment = .center
         weekdayLabel.textColor = isToday ? .systemBlue : .secondaryLabelColor
-        weekdayLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(weekdayLabel)
 
         // 日期数字
         dayLabel.font = .systemFont(ofSize: 13, weight: .medium)
         dayLabel.alignment = .center
         dayLabel.textColor = isToday ? .systemBlue : .labelColor
-        dayLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(dayLabel)
 
         // 设置文字
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: L10n.isChinese ? "zh_CN" : "en_US")
-        formatter.dateFormat = "E"
-        weekdayLabel.stringValue = formatter.string(from: date)
+        weekdayLabel.stringValue = weekday
         dayLabel.stringValue = "\(Calendar.current.component(.day, from: date))"
-        formatter.dateStyle = .full
-        setAccessibilityLabel(formatter.string(from: date))
+        setAccessibilityLabel(accessibilityTitle)
 
-        // NSTextField 的 frame 还包含对齐外沿，限制其宽度时需一并扣除。
-        let weekdayInsets = weekdayLabel.alignmentRectInsets
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 30),
-            heightAnchor.constraint(equalToConstant: 40),
-
-            weekdayLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1),
-            weekdayLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            weekdayLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor,
-                constant: -weekdayInsets.left - weekdayInsets.right),
-
-            dayLabel.topAnchor.constraint(equalTo: weekdayLabel.bottomAnchor),
-            dayLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            dayLabel.widthAnchor.constraint(equalToConstant: 24),
-            dayLabel.heightAnchor.constraint(equalToConstant: 24),
-        ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -587,6 +587,15 @@ private class DateCell: NSButton {
 
     override func layout() {
         super.layout()
+        let weekdaySize = weekdayLabel.intrinsicContentSize
+        let insets = weekdayLabel.alignmentRectInsets
+        let weekdayWidth = max(0, min(weekdaySize.width, bounds.width - insets.left - insets.right))
+        let weekdayRect = CGRect(x: bounds.midX - weekdayWidth / 2, y: bounds.minY + 1,
+                                 width: weekdayWidth, height: weekdaySize.height)
+        weekdayLabel.frame = weekdayLabel.frame(forAlignmentRect: weekdayRect)
+        let dayRect = CGRect(x: bounds.midX - 12, y: weekdayRect.maxY, width: 24, height: 24)
+        dayLabel.frame = dayLabel.frame(forAlignmentRect: dayRect)
+
         // 高亮圆只覆盖日期数字区域
         let size: CGFloat = 24
         highlightLayer.frame = CGRect(
@@ -600,43 +609,27 @@ private class DateCell: NSButton {
     // 放大镜效果：根据与中心的距离调整大小
     func updateMagnify(centerIndex: Int, animated: Bool = false, reduceMotion: Bool = false) {
         let dist = abs(index - centerIndex)
-        let scale: CGFloat
-        let yOffset: CGFloat
-        switch dist {
-        case 0:  scale = 1.08; yOffset = 1
-        case 1:  scale = 1.04; yOffset = 0
-        case 2:  scale = 1.0;  yOffset = 0
-        case 3:  scale = 1.0;  yOffset = 0
-        default: scale = 1.0; yOffset = 0
-        }
-
-        // 缩放 + 位移全部在 layer transform 中完成，不修改 frame
-        var t = CATransform3DIdentity
-        if !reduceMotion {
-            t = CATransform3DScale(t, scale, scale, 1)
-            t = CATransform3DTranslate(t, 0, yOffset, 0)
-        }
-
-        if animated {
+        let centered = dist == 0
+        let scale: CGFloat = reduceMotion ? 1 : (centered ? 1.08 : dist == 1 ? 1.04 : 1)
+        if appliedScale != scale {
+            appliedScale = scale
             CATransaction.begin()
-            CATransaction.setAnimationDuration(0.2)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
-            layer?.transform = t
-            CATransaction.commit()
-        } else {
-            // 滚动时：禁用隐式动画，直接设置
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer?.transform = t
+            CATransaction.setDisableActions(!animated)
+            if animated {
+                CATransaction.setAnimationDuration(0.2)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            }
+            layer?.transform = CATransform3DMakeScale(scale, scale, 1)
             CATransaction.commit()
         }
 
-        isCentered = dist == 0
+        guard isCentered != centered else { return }
+        isCentered = centered
         updateColors()
 
-        // 字体始终更新，确保离开中心时字号正确重置
         dayLabel.font = .systemFont(ofSize: 13, weight: isCentered ? .bold : .medium)
         weekdayLabel.font = .systemFont(ofSize: 11, weight: isCentered ? .semibold : .medium)
+        needsLayout = true
     }
 
     private func updateColors() {

@@ -71,6 +71,62 @@ final class NotchWindowHandoffTests: XCTestCase {
         XCTAssertFalse(fixture.window.isVisible, "注入的orderFront不应真正显示测试窗口")
     }
 
+    func testExplicitShowRecoversAnOffscreenWindowBeforeOrderingFront() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        let screens = NSScreen.screens.map(\.frame)
+        guard !screens.isEmpty else { throw XCTSkip("需要 WindowServer 的屏幕信息") }
+        let leftEdge = try XCTUnwrap(screens.map(\.minX).min())
+        window.setFrameOrigin(NSPoint(x: leftEdge - window.frame.width - 100, y: window.frame.minY))
+        XCTAssertTrue(screens.allSatisfy { $0.intersection(window.frame).isEmpty })
+
+        window.showWindow()
+
+        XCTAssertEqual(fixture.harness.orderFrontCount, 1)
+        let presentedFrame = try XCTUnwrap(fixture.harness.presentedFrames.last)
+        XCTAssertTrue(screens.contains { !$0.intersection(presentedFrame).isEmpty })
+    }
+
+    func testPreparedHandoffRechecksPositionBeforeOrderingFront() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        let screens = NSScreen.screens.map(\.frame)
+        guard !screens.isEmpty else { throw XCTSkip("需要 WindowServer 的屏幕信息") }
+        let leftEdge = try XCTUnwrap(screens.map(\.minX).min())
+        let generation = window.beginInboundHandoff { _ in }
+        XCTAssertTrue(window.completeInboundHandoffPreparation(generation: generation))
+        window.setFrameOrigin(NSPoint(x: leftEdge - window.frame.width - 100, y: window.frame.minY))
+        XCTAssertTrue(screens.allSatisfy { $0.intersection(window.frame).isEmpty })
+
+        window.showPreparedHandoff(generation: generation)
+
+        XCTAssertEqual(fixture.harness.orderFrontCount, 1)
+        let presentedFrame = try XCTUnwrap(fixture.harness.presentedFrames.last)
+        XCTAssertTrue(screens.contains { !$0.intersection(presentedFrame).isEmpty })
+    }
+
+    func testResizingReplacesAnOffscreenCustomCenterWithTheCurrentScreenCenter() throws {
+        _ = NSApplication.shared
+        let screens = NSScreen.screens.map(\.frame)
+        guard !screens.isEmpty else { throw XCTSkip("需要 WindowServer 的屏幕信息") }
+        let screen = try XCTUnwrap(screens.first)
+        let pointer = NSPoint(x: screen.midX, y: screen.midY)
+        let fixture = try makeFixture(pointerLocation: { pointer })
+        defer { fixture.close() }
+        let window = fixture.window
+        let leftEdge = try XCTUnwrap(screens.map(\.minX).min())
+        let offscreenX = leftEdge - window.frame.width - 100
+        window.setFrameOrigin(NSPoint(x: offscreenX, y: window.frame.minY))
+        window.customX = window.frame.midX
+
+        window.resizeToFitCollapse(contentWidth: 200, contentHeight: 60)
+
+        XCTAssertEqual(window.frame.midX, screen.midX, accuracy: 1)
+        XCTAssertFalse(window.isVisible)
+    }
+
     func testScreenPositionIsPreparedBeforeHoverUnlockAndNotResampledAtShow() throws {
         _ = NSApplication.shared
         let suite = "XNookTests.HandoffPosition.\(UUID().uuidString)"
@@ -627,7 +683,94 @@ final class NotchWindowHandoffTests: XCTestCase {
         XCTAssertEqual(unlocks, 2)
     }
 
-    private func makeFixture(reduceMotion: Bool = false, useAnimationHarness: Bool = true) throws -> Fixture {
+    func testTimedOutPreparationUnlocksWithoutClaimingVisibility() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        let generation = window.beginInboundHandoff { _ in XCTFail("过期请求不能确认接管") }
+        let timeout = try XCTUnwrap(fixture.harness.timeouts.first)
+        XCTAssertEqual(timeout.delay, 10)
+        XCTAssertTrue(window.isSwitchingApps)
+
+        timeout.action()
+
+        XCTAssertFalse(window.isSwitchingApps)
+        XCTAssertFalse(window.observeHandoffPointer(isInside: true))
+        XCTAssertFalse(window.completeInboundHandoffPreparation(generation: generation))
+        XCTAssertEqual(fixture.harness.orderFrontCount, 0)
+        XCTAssertEqual(fixture.harness.cancelledTimeouts, [0])
+    }
+
+    func testIncomingAnimationTimeoutRestoresTheVisibleWindow() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        let generation = window.beginInboundHandoff { [weak window] generation in
+            window?.showPreparedHandoff(generation: generation)
+        }
+        XCTAssertTrue(window.completeInboundHandoffPreparation(generation: generation))
+        XCTAssertTrue(window.handoffState.isPresentingInbound)
+        XCTAssertEqual(fixture.harness.orderFrontCount, 1)
+
+        try XCTUnwrap(fixture.harness.timeouts.first).action()
+        try XCTUnwrap(fixture.harness.incomingCompletions.first)()
+
+        XCTAssertFalse(window.isSwitchingApps)
+        XCTAssertFalse(window.isHandoffLayoutLocked)
+        XCTAssertEqual(window.contentView?.layer?.opacity, 1)
+        XCTAssertEqual(fixture.harness.orderFrontCount, 1)
+    }
+
+    func testOldTimeoutCannotInterruptNewPreparationOrAnotherSwitchAfterPresentation() throws {
+        let fixture = try makeFixture(reduceMotion: true)
+        defer { fixture.close() }
+        let window = fixture.window
+        window.beginInboundHandoff { _ in XCTFail("旧请求不能确认接管") }
+        let latest = window.beginInboundHandoff { [weak window] generation in
+            window?.showPreparedHandoff(generation: generation)
+        }
+        XCTAssertEqual(fixture.harness.timeouts.count, 2)
+        XCTAssertEqual(fixture.harness.cancelledTimeouts, [0])
+
+        fixture.harness.timeouts[0].action()
+        XCTAssertTrue(window.isSwitchingApps)
+        XCTAssertEqual(window.handoffState.pendingPreparation, latest)
+        XCTAssertTrue(window.completeInboundHandoffPreparation(generation: latest))
+        XCTAssertFalse(window.isSwitchingApps)
+        XCTAssertEqual(fixture.harness.cancelledTimeouts, [0, 1])
+
+        window.isSwitchingApps = true
+        fixture.harness.timeouts[1].action()
+        XCTAssertTrue(window.isSwitchingApps, "过期计时器不得解除出站请求的保护")
+        XCTAssertEqual(fixture.harness.orderFrontCount, 1)
+    }
+
+    func testOutgoingAnimationTimeoutHidesOnlyWhilePeerRemainsVisible() throws {
+        for peerIsVisible in [true, false] {
+            let fixture = try makeFixture()
+            defer { fixture.close() }
+            let window = fixture.window
+            fixture.harness.peerIsVisible = peerIsVisible
+            window.hideWindowForIslandSwitch()
+            XCTAssertTrue(window.handoffState.isFadingOut)
+
+            try XCTUnwrap(fixture.harness.timeouts.first).action()
+            fixture.harness.runAllScheduled()
+
+            XCTAssertFalse(window.isSwitchingApps)
+            XCTAssertFalse(window.handoffState.isFadingOut)
+            XCTAssertEqual(window.isHiddenByIslandSwitch, peerIsVisible)
+            XCTAssertEqual(fixture.harness.orderOutCount, peerIsVisible ? 1 : 0)
+            XCTAssertEqual(fixture.harness.orderFrontCount, peerIsVisible ? 0 : 1)
+            XCTAssertEqual(fixture.harness.cancelledTimeouts, [0])
+        }
+    }
+
+    private func makeFixture(
+        reduceMotion: Bool = false,
+        useAnimationHarness: Bool = true,
+        pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }
+    ) throws -> Fixture {
         _ = NSApplication.shared
         let suite = "XNookTests.NotchWindowHandoff.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -638,6 +781,7 @@ final class NotchWindowHandoffTests: XCTestCase {
             environment.animateOutgoing = nil
         }
         let window = NotchWindow(
+            pointerLocation: pointerLocation,
             defaults: defaults,
             markVisible: {},
             onExplicitShow: {},
@@ -664,11 +808,15 @@ final class NotchWindowHandoffTests: XCTestCase {
     private final class Harness {
         let reduceMotion: Bool
         var orderFrontCount = 0
+        var presentedFrames: [NSRect] = []
         var orderOutCount = 0
         var outgoingMotions: [IslandSwitchMotion?] = []
         var incomingMotions: [IslandSwitchMotion?] = []
         var incomingCompletions: [@MainActor () -> Void] = []
         var scheduled: [(delay: TimeInterval, action: @MainActor () -> Void)] = []
+        var peerIsVisible = false
+        var timeouts: [(delay: TimeInterval, action: @MainActor () -> Void)] = []
+        var cancelledTimeouts: Set<Int> = []
 
         init(reduceMotion: Bool) {
             self.reduceMotion = reduceMotion
@@ -677,7 +825,10 @@ final class NotchWindowHandoffTests: XCTestCase {
         func environment() -> NotchWindow.HandoffEnvironment {
             .init(
                 reduceMotion: { [unowned self] in reduceMotion },
-                orderFront: { [unowned self] _ in orderFrontCount += 1 },
+                orderFront: { [unowned self] window in
+                    orderFrontCount += 1
+                    presentedFrames.append(window.frame)
+                },
                 orderOut: { [unowned self] _ in orderOutCount += 1 },
                 animateIncoming: { [unowned self] motion, reduceMotion, completion in
                     incomingMotions.append(motion)
@@ -689,6 +840,12 @@ final class NotchWindowHandoffTests: XCTestCase {
                         // 故意保留已失效的完成回调，验证其不会接管后续显示。
                         scheduled.append((0, completion))
                     }
+                },
+                peerIsVisible: { [unowned self] in peerIsVisible },
+                scheduleTimeout: { [unowned self] delay, action in
+                    let index = timeouts.count
+                    timeouts.append((delay, action))
+                    return { [unowned self] in _ = cancelledTimeouts.insert(index) }
                 }
             )
         }

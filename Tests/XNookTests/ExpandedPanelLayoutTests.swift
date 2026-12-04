@@ -122,6 +122,18 @@ final class ExpandedPanelLayoutTests: XCTestCase {
             emphasizedColumn: nil), [388, 388])
     }
 
+    func testInitialOverviewHeightUsesTheCurrentGridWidth() {
+        let layout = PanelLayoutConfiguration.legacy(enabledWidgetIDs: ["media", "calendar", "tray"], showHistory: false)
+        let wide = ExpandedPanelLayout.initialOverviewHeight(configuration: layout, width: 800, fitsContent: true)
+        let narrow = ExpandedPanelLayout.initialOverviewHeight(configuration: layout, width: 400, fitsContent: false)
+        let narrowAutoFit = ExpandedPanelLayout.initialOverviewHeight(configuration: layout, width: 400, fitsContent: true)
+
+        XCTAssertLessThan(wide, 400, "并排三组件可以从更接近内容的高度展开")
+        XCTAssertGreaterThan(narrow, 400, "固定网格按纵向排列估算展开高度")
+        XCTAssertEqual(narrowAutoFit, 400, "尚未测量内容的窄面板不能按整块固定网格过度展开")
+        XCTAssertEqual(ExpandedPanelLayout.height(measuredContentHeight: narrow, maximumHeight: 200), 200)
+    }
+
     func testNaturalHeightFitsContentAndCapsOverflow() {
         XCTAssertEqual(ExpandedPanelLayout.height(measuredContentHeight: 270, maximumHeight: 400), 270)
         XCTAssertEqual(ExpandedPanelLayout.height(measuredContentHeight: 1250, maximumHeight: 400), 400)

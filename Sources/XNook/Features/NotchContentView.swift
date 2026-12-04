@@ -300,9 +300,7 @@ struct NotchContentView: View {
             $0.matches(width: effectivePanelWidth, selectedWidget: selectedWidget, enabledWidgets: enabledWidgets, layoutSignature: panelMeasurementSignature) ? $0.height : nil
         }
         return ExpandedPanelLayout.height(
-            // 换页那一帧新高度还没测出来，沿用上一次的真实高度而不是默认 400pt，
-            // 这样尺寸变化只有一段（旧高度 → 新高度），不会先跳到 400 再落回来。
-            measuredContentHeight: measurement ?? lastMeasuredPanelHeight,
+            measuredContentHeight: measurement ?? lastMeasuredPanelHeight ?? initialOverviewHeight,
             maximumHeight: ExpandedPanelLayout.maximumHeight(
                 availableHeight: availablePanelSize.height,
                 automaticallyFit: PanelHeightMode.resolved(storedValue: panelHeightMode,
@@ -310,6 +308,14 @@ struct NotchContentView: View {
                 manualMaxHeight: panelBaseHeight
             )
         )
+    }
+
+    private var initialOverviewHeight: CGFloat? {
+        guard selectedWidget == nil, panelLayoutStore.loadError == nil else { return nil }
+        let automaticallyFit = PanelHeightMode.fitsDefaultContent(storedValue: panelHeightMode, legacyAutomaticallyFit: panelAutoSize)
+        return ExpandedPanelLayout.initialOverviewHeight(configuration: panelLayoutStore.configuration,
+                                                         width: effectivePanelWidth,
+                                                         fitsContent: panelLayoutStore.shouldFitDefaultContent(automaticallyFit: automaticallyFit))
     }
 
     private var expandedHeight: CGFloat {
@@ -479,7 +485,7 @@ struct NotchContentView: View {
                     gifData: cachedGifData,
                     containerWidth: shapeWidth,
                     containerHeight: collapsedShapeHeight,
-                    onTap: { expand(to: .expanded) },
+                    onTap: { expand(to: .expanded, from: .pointer) },
                     onFileDrop: trayManager.handleDrop,
                     activitySummary: activityCoordinator.current?.title
                 )
@@ -489,7 +495,7 @@ struct NotchContentView: View {
                             // 下滑展开
                             let dy = value.translation.height
                             if dy > 15 && !isExpanded {
-                                expand(to: .expanded)
+                                expand(to: .expanded, from: .pointer)
                             }
                         }
                 )
@@ -727,7 +733,7 @@ struct NotchContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .xnookScrollDown)) { _ in
             // 窗口层已过滤同一次手势的尾帧。面板收好后允许下一次独立下滑。
             guard !isExpanded, !collapseAnimating else { return }
-            expand(to: .expanded, triggeredByScroll: true)
+            expand(to: .expanded, from: .scroll)
         }
         .onReceive(NotificationCenter.default.publisher(for: .xnookRevealPanel)) { notification in
             guard let window = resolveNotchWindow(), notification.object as AnyObject? === window else { return }
@@ -745,6 +751,7 @@ struct NotchContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .xnookHandoffLayoutDidUnlock)) { notification in
             guard let window = notchWindow, notification.object as AnyObject? === window else { return }
             flushHandoffWindowResize()
+            restoreCancelledHandoffContentIfNeeded(window: window)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if let notchWindow { AppDelegate.shared?.updateWindowAppearance(notchWindow) }
@@ -851,8 +858,15 @@ struct NotchContentView: View {
         handoffContentVisible = true
     }
 
-    private func expand(to newState: IslandState, triggeredByScroll: Bool = false) {
+    private enum ExpansionTrigger {
+        case automatic
+        case pointer
+        case scroll
+    }
+
+    private func expand(to newState: IslandState, from trigger: ExpansionTrigger = .automatic) {
         guard !expandPending, notchWindow?.isSwitchingApps != true else { return }
+        let directInteraction = trigger != .automatic
         notchWindow?.isCollapsedPreviewReady = false
         collapseGeneration += 1
         let generation = collapseGeneration
@@ -864,7 +878,7 @@ struct NotchContentView: View {
         // 同步状态到窗口层
         if let window = notchWindow {
             window.islandState = newState
-            if !expandedByHover { window.makeKey() }
+            if !expandedByHover, trigger != .scroll { window.makeKey() }
         }
 
         // 展开时恢复光标和果冻状态
@@ -881,8 +895,13 @@ struct NotchContentView: View {
             cachedExpandedShapeHeight = naturalExpandedHeight
         }
 
-        // 下滑先定好原生窗口几何，由接下来的动画事务呈现首帧，避免同步重绘。
-        onSizeChange?(target.width, target.height, !triggeredByScroll)
+        let rebaseCollapsedLayout = directInteraction && !shouldReduceMotion && !isExpanded
+        // 先确定原生窗口的几何，首帧交给动画事务渲染。
+        onSizeChange?(target.width, target.height, !directInteraction)
+        if rebaseCollapsedLayout {
+            // 扩窗改变了局部坐标原点。先用新宽度居中排好收起态，再启动外壳动画。
+            notchWindow?.contentView?.layoutSubtreeIfNeeded()
+        }
 
         let runExpansion = { [motionPreset] in
             if self.shouldReduceMotion {
@@ -890,12 +909,12 @@ struct NotchContentView: View {
                 self.showContent = true
             } else {
                 // 2. 形状弹簧动画
-                let expandMotion = triggeredByScroll ? IslandMotion.scrollExpand : motionPreset.expand
+                let expandMotion = directInteraction ? IslandMotion.directExpansion : motionPreset.expand
                 withAnimation(expandMotion.animation) {
                     self.state = newState
                 }
-                let contentMotion = triggeredByScroll
-                    ? Animation.easeOut(duration: IslandMotion.scrollExpandContentDuration)
+                let contentMotion = directInteraction
+                    ? Animation.easeOut(duration: IslandMotion.directExpansionContentDuration)
                     : Self.contentFade.delay(0.04)
                 withAnimation(contentMotion) {
                     self.showContent = true
@@ -904,9 +923,19 @@ struct NotchContentView: View {
             self.expandPending = false
         }
 
-        if triggeredByScroll {
+        if directInteraction {
             guard generation == collapseGeneration, expandPending else { return }
             runExpansion()
+            if trigger == .scroll, !expandedByHover, let window = notchWindow, !window.isKeyWindow {
+                // 先提交下滑动画。键盘焦点不阻塞展开，收起或交接后也不能再夺回焦点。
+                DispatchQueue.main.async { [weak window] in
+                    guard let window, notchWindow === window, generation == collapseGeneration,
+                          isExpanded, window.islandState == .expanded, window.isVisible,
+                          !NSApp.isHidden, !window.isHiddenByUser, !window.isHiddenByIslandSwitch,
+                          !window.isSwitchingApps else { return }
+                    window.makeKey()
+                }
+            }
             return
         }
 
@@ -1056,7 +1085,7 @@ struct NotchContentView: View {
                 return
             }
             let size = panelWindowSize
-            onSizeChange?(size.width, size.height, true)
+            onSizeChange?(size.width, size.height, false)
         }
     }
 

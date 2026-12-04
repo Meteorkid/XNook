@@ -89,6 +89,15 @@ enum ExpandedPanelLayout {
         return min(available, max(headerHeight + 1, manual))
     }
 
+    /// 首次展开尚无实测值，先用当前宽度下已经换行的网格估算概览高度。
+    static func initialOverviewHeight(configuration: PanelLayoutConfiguration, width: CGFloat, fitsContent: Bool) -> CGFloat {
+        let gridWidth = max(1, width - outerPadding * 2)
+        let gridHeight = max(44, PanelGridGeometry.height(for: configuration, width: gridWidth))
+        let estimatedHeight = headerHeight + outerPadding * 2 + gridHeight
+        // 内容自适应可收拢固定网格的多行占位。首开先守住未实测高度的上限，避免窄面板过冲。
+        return fitsContent ? height(measuredContentHeight: nil, maximumHeight: estimatedHeight) : estimatedHeight
+    }
+
     static func height(measuredContentHeight: CGFloat?, maximumHeight: CGFloat) -> CGFloat {
         let maximum = maximumHeight.isFinite && maximumHeight > 0 ? maximumHeight : 400
         guard let measuredContentHeight, measuredContentHeight.isFinite, measuredContentHeight > 0 else {

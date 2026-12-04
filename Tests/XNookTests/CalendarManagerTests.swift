@@ -166,6 +166,34 @@ final class CalendarManagerTests: XCTestCase {
         XCTAssertTrue(fixture.requestedIntervals.isEmpty)
     }
 
+    func testReopeningCalendarReusesEventsUntilAuthorizationChanges() {
+        let fixture = CalendarFixture()
+        fixture.events = [fixture.event("Upcoming", start: 600, end: 1200)]
+        let manager = fixture.makeManager()
+
+        manager.ensureAccess()
+        manager.ensureAccess()
+
+        XCTAssertEqual(fixture.calendarReads, 1)
+        XCTAssertEqual(fixture.requestedIntervals.count, 1)
+        XCTAssertEqual(manager.upcomingEvents.map(\.title), ["Upcoming"])
+
+        fixture.status = .denied
+        manager.ensureAccess()
+        XCTAssertFalse(manager.hasAccess)
+        XCTAssertTrue(manager.upcomingEvents.isEmpty)
+        XCTAssertEqual(fixture.calendarReads, 1)
+
+        fixture.status = .fullAccess
+        fixture.events = [fixture.event("Refreshed", start: 900, end: 1500)]
+        manager.ensureAccess()
+        XCTAssertTrue(manager.hasAccess)
+        XCTAssertEqual(fixture.calendarReads, 2)
+        XCTAssertEqual(fixture.requestedIntervals.count, 2)
+        XCTAssertEqual(manager.upcomingEvents.map(\.title), ["Refreshed"])
+        XCTAssertEqual(fixture.accessRequests, 0)
+    }
+
     func testExplicitAccessRequestRefreshesGrantedEvents() async {
         let fixture = CalendarFixture()
         fixture.status = .notDetermined

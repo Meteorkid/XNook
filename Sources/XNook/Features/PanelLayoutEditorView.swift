@@ -329,7 +329,7 @@ struct PanelLayoutEditorToolbar: View {
     }
 }
 
-/// 组件始终由固定 ID 挂载；编辑遮罩不移除真实内容，避免拖动丢失输入状态。
+/// 可见组件按固定 ID 挂载；编辑遮罩保留卡片内容，避免拖动丢失输入状态。
 struct PanelDashboardGrid<Content: View>: View {
     @Binding var configuration: PanelLayoutConfiguration
     @Binding var selection: PanelModuleID
@@ -352,19 +352,20 @@ struct PanelDashboardGrid<Content: View>: View {
     }
 
     var body: some View {
+        let visibleItems = configuration.visibleItems
         let frames = PanelGridGeometry.frames(for: configuration, width: width, isEditing: isEditing)
         let contentFit = fitsContent && !isEditing
         PanelDashboardLayout(frames: frames, configuration: configuration, width: width, fitsContent: contentFit) {
-            ForEach(configuration.items) { item in
+            ForEach(visibleItems) { item in
                 let size = frames[item.id]?.size ?? CGSize(width: 248, height: 184)
                 ZStack(alignment: .topLeading) {
                     content(item, CGSize(width: max(1, size.width - 24), height: max(1, size.height - 24)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(12)
                         .opacity(isEditing ? (usesSummaryPreview(item.id) ? 0 : 0.60) : 1)
-                        .allowsHitTesting(!isEditing && item.isVisible)
-                        .disabled(isEditing || !item.isVisible)
-                        .accessibilityHidden(isEditing || !item.isVisible)
+                        .allowsHitTesting(!isEditing)
+                        .disabled(isEditing)
+                        .accessibilityHidden(isEditing)
                     if isEditing { editingCard(item) }
                 }
                 .background(moduleFill ?? IslandStyle.cardRest(for: colorScheme))
@@ -378,9 +379,7 @@ struct PanelDashboardGrid<Content: View>: View {
                 .overlay(alignment: .bottomTrailing) {
                     if isEditing { resizeHandle(item).padding(8) }
                 }
-                .opacity(item.isVisible ? moduleOpacity(item.id) : 0)
-                .allowsHitTesting(item.isVisible)
-                .accessibilityHidden(!item.isVisible)
+                .opacity(moduleOpacity(item.id))
                 .layoutValue(key: PanelDashboardModuleKey.self, value: item.id)
                 .expandedPanelDebugFrame(id: "panelModule-\(item.id.rawValue)")
             }
@@ -390,7 +389,7 @@ struct PanelDashboardGrid<Content: View>: View {
                height: contentFit ? nil : max(44, PanelGridGeometry.height(for: configuration, width: width, isEditing: isEditing)),
                alignment: .topLeading)
         .overlay {
-            if configuration.visibleItems.isEmpty {
+            if visibleItems.isEmpty {
                 Text(L10n.localized(zh: "组件已隐藏，可在编辑布局中重新显示。", en: "All modules are hidden. Edit the layout to show them again."))
                     .font(.caption).foregroundStyle(.secondary)
             }

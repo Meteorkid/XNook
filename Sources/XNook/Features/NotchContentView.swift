@@ -867,6 +867,8 @@ struct NotchContentView: View {
     private func expand(to newState: IslandState, from trigger: ExpansionTrigger = .automatic) {
         guard !expandPending, notchWindow?.isSwitchingApps != true else { return }
         let directInteraction = trigger != .automatic
+        let timing = directInteraction ? notchWindow?.expansionTiming : nil
+        if trigger == .pointer { timing?.beginPointerExpansion() }
         notchWindow?.isCollapsedPreviewReady = false
         collapseGeneration += 1
         let generation = collapseGeneration
@@ -905,11 +907,13 @@ struct NotchContentView: View {
 
         let runExpansion = { [motionPreset] in
             if self.shouldReduceMotion {
+                timing?.animationStarting(in: notchWindow?.contentView, reduceMotion: true)
                 self.state = newState
                 self.showContent = true
             } else {
                 // 2. 形状弹簧动画
                 let expandMotion = directInteraction ? IslandMotion.directExpansion : motionPreset.expand
+                timing?.animationStarting(in: notchWindow?.contentView, reduceMotion: false)
                 withAnimation(expandMotion.animation) {
                     self.state = newState
                 }
@@ -957,6 +961,7 @@ struct NotchContentView: View {
         }
         guard !isEditingPanelLayout || force else { return }
         guard Self.allowsCollapse(isTaskLinksPresented: isTaskLinksPresented, forced: force) else { return }
+        notchWindow?.expansionTiming?.cancel()
         notchWindow?.isCollapsedPreviewReady = false
         expandPending = false
         expandedByHover = false
@@ -1527,8 +1532,9 @@ struct NotchContentView: View {
     private func applyPanelMeasurement(_ measurement: ExpandedPanelMeasurement?) {
         guard let accepted = Self.acceptedPanelMeasurement(measurement,
             width: effectivePanelWidth, selectedWidget: selectedWidget,
-            enabledWidgets: enabledWidgets, layoutSignature: panelMeasurementSignature),
-            accepted.differs(from: expandedMeasurement) else { return }
+            enabledWidgets: enabledWidgets, layoutSignature: panelMeasurementSignature) else { return }
+        if isExpanded && showContent && !collapseAnimating { notchWindow?.expansionTiming?.contentReady() }
+        guard accepted.differs(from: expandedMeasurement) else { return }
         if accepted.height.isFinite, accepted.height > 0 {
             lastMeasuredPanelHeight = accepted.height
         }

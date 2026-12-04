@@ -11,6 +11,21 @@ open '.build/X Nook.app'
 
 点击药丸或双指下滑展开。悬停展开默认关闭，可在设置中开启。顶部“概览”显示任务与常用工具；选择工具标签进入完整详情，窄面板改用下拉导航。面板宽度变化时自动调整列数，最大高度只限制视口，内容仍可滚动访问。
 
+## 校验本机安装包
+
+在准备安装的干净 Git 工作区构建。构建脚本会在签名前将源码提交写入应用，并在签名后输出整个应用包的 SHA-256 指纹和旁边的 `X Nook.app.provenance.json`。
+
+```sh
+commit=$(git rev-parse HEAD)
+./build-app.sh
+python3 scripts/verified-app-install.py --verify-only '.build/X Nook.app' \
+  --commit "$commit" --sha256 '<构建输出的 App SHA-256>'
+```
+
+预期提交取自你准备安装的源码，预期哈希取自对应构建输出。校验会核对包内提交、当前本地 `main` 的历史、完整包指纹和签名。有需要时可用 `--require-commit` 加查指定修复。未提交改动或源码归档仍可用于开发构建，这类包会带不可用于验证安装的标记。
+
+实际更新时，退出 XNook，把同一命令的 `--verify-only` 改为 `--install`。脚本复验暂存包后替换 `/Applications/X Nook.app`，并输出旧包的备份位置。
+
 ## 操作流程
 
 ### 笔记
@@ -54,6 +69,16 @@ open '.build/X Nook.app'
 ⌘Z 保留给文字编辑器的撤销；删除笔记用界面中的撤销按钮恢复。显式打开面板时允许键盘操作，悬停展开不主动抢走其他应用的键盘焦点。展开面板中的拖动交给内容控件，只有收起药丸支持拖动窗口。
 
 应用设置或系统辅助功能中的“减少动态效果”任一开启时，停止装饰动画与文字滚动。长歌词仍可通过悬停提示读取全文。
+
+### 展开耗时诊断
+
+在菜单栏 XNook 菜单勾选“记录面板展开耗时”，再点击或双指下滑展开。诊断在本次运行期间生效，取消勾选或退出即结束。可以在“控制台”中按 `panel-expansion` 过滤，或用命令查看：
+
+```sh
+log stream --style compact --predicate 'subsystem == "com.meteorkid.xnook" AND category == "panel-expansion"'
+```
+
+同一组 `expansion` 的 `elapsedMS` 都从首次下滑位移或点击动作起算。`animationStart` 是提交动画的时间，开启减少动态效果时记录 `reducedMotionStart`。`firstFrame` 来自显示刷新时观测到的外壳呈现层变化，`contentReady` 是有效正文布局已被面板接受的时间。无法观测到的阶段会记录为不可用。验收下滑时用 `animationStart` 判断 37 毫秒上限，首帧和正文耗时单独对照。
 
 ## 验证
 

@@ -69,7 +69,7 @@ open ".build/X Nook.app"
 ```
 
 推荐使用此方式在本地运行 X Nook，因为生成的应用包会包含
-`Info.plist` 中必需的隐私权限说明。
+`Info.plist` 中必需的隐私权限说明。要替换系统中的 X Nook，请先按照[本机安装包校验](docs/WORKFLOWS.md#校验本机安装包)核对提交和包哈希。
 
 ### 方式二：开发构建
 

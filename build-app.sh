@@ -3,15 +3,20 @@
 
 set -e
 
+PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "${PROJECT_DIR}"
+
 APP_NAME="X Nook"
 BUILD_DIR="${XNOOK_BUILD_DIR:-.build}"
 APP_BUNDLE="${BUILD_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 MACOS="${CONTENTS}/MacOS"
 RESOURCES="${CONTENTS}/Resources"
+PROVENANCE_SCRIPT="${PROJECT_DIR}/scripts/app_bundle_provenance.py"
+SOURCE_BEFORE="$(python3 "${PROVENANCE_SCRIPT}" capture "${PROJECT_DIR}" "$@")"
 
 # 从 VERSION 文件读取版本号（单一版本源）
-VERSION=$(cat "$(dirname "$0")/VERSION" | tr -d '[:space:]')
+VERSION=$(cat "VERSION" | tr -d '[:space:]')
 
 echo "Building ${APP_NAME} v${VERSION}..."
 
@@ -90,7 +95,9 @@ if [ -f "Resources/AppIcon.icns" ]; then
     cp "Resources/AppIcon.icns" "${RESOURCES}/AppIcon.icns"
 fi
 
-ENTITLEMENTS="$(dirname "$0")/XNook.entitlements"
+python3 "${PROVENANCE_SCRIPT}" stamp "${PROJECT_DIR}" "${CONTENTS}/Info.plist" "${SOURCE_BEFORE}"
+
+ENTITLEMENTS="${PROJECT_DIR}/XNook.entitlements"
 
 # 稳定签名身份。ad-hoc 签名（-s -）的 designated requirement 是 cdhash，
 # 每次重建都会变，macOS 会把新二进制当成另一个应用，已授权的 TCC 记录随即失效
@@ -125,7 +132,8 @@ else
     codesign "${SIGN_ARGS[@]}" --sign - "${APP_BUNDLE}"
 fi
 
-python3 "$(dirname "$0")/scripts/verify-app-permissions.py" "${APP_BUNDLE}"
+python3 "${PROJECT_DIR}/scripts/verify-app-permissions.py" "${APP_BUNDLE}"
+python3 "${PROVENANCE_SCRIPT}" manifest "${APP_BUNDLE}"
 
 echo "App bundle created at: ${APP_BUNDLE}"
 echo "To run: open '${APP_BUNDLE}'"

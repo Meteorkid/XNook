@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.revealPanelFromShortcut()
     }
     private var statusItem: NSStatusItem?
+    private var expansionTiming: PanelExpansionTiming?
     private var settingsWindow: NSWindow?
     private var scrollMonitor: Any?
     private var islandHideObserver: NSObjectProtocol?
@@ -378,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupNotchWindow() {
         let window = NotchWindow()
+        window.expansionTiming = expansionTiming
         notchWindow = window
         let hostView = NotchHostingView(
             rootView: NotchContentView(onSizeChange: { [weak window] w, h, display in
@@ -421,12 +423,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: L10n.preferences, action: #selector(openPreferences), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: L10n.checkForUpdates, action: #selector(checkForUpdates), keyEquivalent: ""))
+        let timing = NSMenuItem(title: L10n.localized(zh: "记录面板展开耗时", en: "Record Panel Expansion Timing"),
+                                action: #selector(toggleExpansionTiming(_:)), keyEquivalent: "")
+        timing.target = self
+        menu.addItem(timing)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: L10n.quit, action: #selector(quit), keyEquivalent: "q"))
         statusItem?.menu = menu
     }
 
     // MARK: - Actions
+
+    @objc private func toggleExpansionTiming(_ item: NSMenuItem) {
+        if let timing = expansionTiming {
+            timing.cancel()
+            expansionTiming = nil
+        } else {
+            expansionTiming = PanelExpansionTiming()
+        }
+        notchWindow?.expansionTiming = expansionTiming
+        item.state = expansionTiming == nil ? .off : .on
+    }
 
     @objc private func toggleNotch() {
         if let w = notchWindow {

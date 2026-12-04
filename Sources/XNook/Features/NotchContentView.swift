@@ -699,6 +699,7 @@ struct NotchContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .xnookHandoffLayoutDidUnlock)) { notification in
             guard let window = notchWindow, notification.object as AnyObject? === window else { return }
             flushHandoffWindowResize()
+            restoreCancelledHandoffContentIfNeeded(window: window)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if let notchWindow { AppDelegate.shared?.updateWindowAppearance(notchWindow) }

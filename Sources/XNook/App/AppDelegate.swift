@@ -483,7 +483,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openPreferences() {
         let window = settingsWindowForPresentation()
-        if window.isMiniaturized { window.deminiaturize(nil) }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+            keepSettingsWindowOnScreen(window)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -517,7 +520,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func settingsWindowForPresentation() -> NSWindow {
-        if let settingsWindow { return settingsWindow }
+        if let settingsWindow {
+            keepSettingsWindowOnScreen(settingsWindow)
+            return settingsWindow
+        }
 
         let w = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 550),
@@ -530,7 +536,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.center()
         w.contentView = NSHostingView(rootView: makeSettingsContent())
         registerSettingsWindow(w)
+        keepSettingsWindowOnScreen(w)
         return w
+    }
+
+    private func keepSettingsWindowOnScreen(_ window: NSWindow) {
+        let frame = window.frame
+        let screens = NSScreen.screens
+        let windowScreenFrame = window.screen?.frame
+        let target = screens.first { $0.frame == windowScreenFrame && !$0.frame.intersection(frame).isEmpty }
+            ?? screens.first { !$0.frame.intersection(frame).isEmpty }
+            ?? NotchWindow.bestScreen()
+        guard let visible = target?.visibleFrame, !visible.isEmpty, !visible.contains(frame) else { return }
+
+        let width = min(frame.width, visible.width)
+        let height = min(frame.height, visible.height)
+        let x = min(max(frame.minX, visible.minX), visible.maxX - width)
+        let y = min(max(frame.minY, visible.minY), visible.maxY - height)
+        window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: false)
     }
 
     @objc private func openPreferencesFromNotification() {

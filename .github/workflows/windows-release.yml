@@ -1,0 +1,116 @@
+name: Windows installer (manual, no publish)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional artifact label; the app version still comes from package.json'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and attest Windows artifacts
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
+    env:
+      SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+      SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+      SOFTWARE_LICENSE_PUBLIC_KEY: ${{ secrets.SOFTWARE_LICENSE_PUBLIC_KEY }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/src-tauri -> target
+
+      - run: npm ci
+
+      - name: Require production license public key
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SOFTWARE_LICENSE_PUBLIC_KEY)) {
+            throw 'SOFTWARE_LICENSE_PUBLIC_KEY repository secret is required for a paid Windows release.'
+          }
+          $raw = [Convert]::FromBase64String($env:SOFTWARE_LICENSE_PUBLIC_KEY)
+          if ($raw.Length -ne 32 -or ($raw | Where-Object { $_ -ne 0 }).Count -eq 0) {
+            throw 'SOFTWARE_LICENSE_PUBLIC_KEY must be a non-placeholder 32-byte Ed25519 public key.'
+          }
+
+      - name: Unit tests and type check
+        run: |
+          npm test
+          npm run check
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust lint
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build NSIS installer
+        run: npm run tauri build
+
+      - name: SBOM (npm + Cargo)
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/sbom | Out-Null
+          npm sbom --sbom-format cyclonedx --sbom-type application --package-lock-only |
+            Set-Content -LiteralPath artifacts/sbom/xnook-npm.cdx.json -Encoding utf8NoBOM
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --manifest-path src-tauri/Cargo.toml -q -f json `
+            --override-filename xnook-rust.cdx --spec-version 1.5 `
+            --target x86_64-pc-windows-msvc --license-strict
+          Move-Item -LiteralPath src-tauri/xnook-rust.cdx.json -Destination artifacts/sbom/xnook-rust.cdx.json -Force
+          $lines = Get-ChildItem artifacts/sbom -File -Filter '*.json' |
+            Sort-Object Name |
+            ForEach-Object {
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+            }
+          $lines | Set-Content -LiteralPath artifacts/sbom/SHA256SUMS.txt -Encoding ascii
+
+      - name: Sign installer when a certificate is configured
+        run: |
+          if (-not $env:SIGNING_PFX_BASE64) {
+            Write-Host 'SIGNING_PFX_BASE64 is not set; producing an unsigned test installer.'
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'xnook-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          $sec = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $sec
+          & scripts/sign-local.ps1 -Thumbprint $cert.Thumbprint
+
+      - name: Installer checksum
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter 'XNook_*_x64-setup.exe' -File |
+            Sort-Object LastWriteTime | Select-Object -Last 1
+          New-Item -ItemType Directory -Force -Path artifacts/release | Out-Null
+          "$((Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($setup.Name)" |
+            Set-Content -LiteralPath artifacts/release/SHA256SUMS.txt -Encoding ascii
+          Get-AuthenticodeSignature -FilePath $setup.FullName |
+            Format-List Status,StatusMessage,SignerCertificate
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XNook-Windows${{ inputs.version != '' && format('-{0}', inputs.version) || '' }}
+          if-no-files-found: error
+          path: |
+            windows/src-tauri/target/release/bundle/nsis/XNook_*_x64-setup.exe
+            windows/artifacts/sbom/*
+            windows/artifacts/release/SHA256SUMS.txt

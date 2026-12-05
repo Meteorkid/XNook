@@ -226,13 +226,13 @@ mod windows_media {
             let (entries, mut warning) = self.enumerate().await?;
             let descriptors: Vec<_> = entries.iter().map(|entry| entry.descriptor.clone()).collect();
             let sources = group_sources(&descriptors);
-            if sources.is_empty() && warning.is_some() { return Err(warning.unwrap()); }
+            if sources.is_empty() { if let Some(message) = warning { return Err(message); } }
             let selected = select_source(&sources, preferred, self.previous_auto_source.as_deref()).cloned();
             self.sources = sources.clone();
             self.selected_source = selected.as_ref().map(|source| source.source_id.clone()).or_else(|| preferred.map(str::to_owned));
             let Some(selected) = selected else {
                 self.control_binding = None; self.artwork_key.clear(); self.artwork = None;
-                if warning.is_some() { return Err(warning.unwrap()); }
+                if let Some(message) = warning { return Err(message); }
                 return Ok(MediaSnapshot::unavailable(preferred, sources, preferred.map(|_| "所选播放器未公开媒体会话或已退出；不会切换到其他播放器".into())));
             };
             let index = select_session(&descriptors, &selected.source_id).ok_or("所选播放器会话已变化，请重试")?;
@@ -266,14 +266,14 @@ mod windows_media {
                 self.artwork_checked_at = now_millis();
             }
             let sampled_at = now_millis();
-            let playback_rate = Some(normalize_playback_rate(playback.PlaybackRate().and_then(|rate| rate.Value()).ok()));
+            let playback_rate = normalize_playback_rate(playback.PlaybackRate().and_then(|rate| rate.Value()).ok());
             let timeline_result = (|| {
                 let timeline = session.GetTimelineProperties().map_err(message)?;
                     let start = timeline.StartTime().map_err(message)?.Duration;
                     let end = timeline.EndTime().map_err(message)?.Duration;
                     let position = timeline.Position().map_err(message)?.Duration;
                     let updated = timeline.LastUpdatedTime().map_err(message)?.UniversalTime.saturating_sub(116_444_736_000_000_000) / 10_000;
-                    Ok::<_, String>(timeline_position(start, end, position, updated, sampled_at, playing, playback_rate.unwrap_or(1.0)))
+                    Ok::<_, String>(timeline_position(start, end, position, updated, sampled_at, playing, playback_rate))
             })();
             let (position, duration) = match timeline_result {
                 Ok(value) => value,
@@ -281,7 +281,7 @@ mod windows_media {
             };
             let session_token = Some(ControlBinding::refresh(&mut self.control_binding, &source_id, session));
             if preferred.is_none() { self.previous_auto_source = Some(source_id.clone()); }
-            Ok(MediaSnapshot { available: true, source_id, session_token, player_name: selected.name, player_kind: selected.kind, sources, title, artist, album, playing, playback_rate, position, duration, artwork: self.artwork.clone(),
+            Ok(MediaSnapshot { available: true, source_id, session_token, player_name: selected.name, player_kind: selected.kind, sources, title, artist, album, playing, playback_rate: Some(playback_rate), position, duration, artwork: self.artwork.clone(),
                 can_play_pause: controls.IsPlayPauseToggleEnabled().unwrap_or(false) || if playing { controls.IsPauseEnabled().unwrap_or(false) } else { controls.IsPlayEnabled().unwrap_or(false) },
                 can_next: controls.IsNextEnabled().unwrap_or(false), can_previous: controls.IsPreviousEnabled().unwrap_or(false),
                 can_seek: duration.is_some() && controls.IsPlaybackPositionEnabled().unwrap_or(false), sampled_at, error: warning })
@@ -336,7 +336,7 @@ mod windows_media {
     }
 
     fn append_warning(warning: &mut Option<String>, message: String) {
-        if let Some(previous) = warning { previous.push_str("；"); previous.push_str(&message); } else { *warning = Some(message); }
+        if let Some(previous) = warning { previous.push('；'); previous.push_str(&message); } else { *warning = Some(message); }
     }
 
     async fn artwork(properties: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Result<Option<String>, String> {

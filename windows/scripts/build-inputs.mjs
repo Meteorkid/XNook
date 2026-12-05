@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const excluded = new Set(['node_modules', 'target', 'dist', 'gen', 'test-results', 'playwright-report', '.runtime', '__pycache__']);
+const excluded = new Set(['node_modules', 'target', 'dist', 'gen', 'test-results', 'playwright-report', '.runtime', '__pycache__', 'bin', 'obj', 'binaries']);
 const files = [];
 const hash = data => createHash('sha256').update(data).digest('hex');
 async function visit(folder) {

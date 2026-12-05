@@ -3,6 +3,7 @@ name = "island-link"
 version = "0.2.0"
 edition = "2021"
 rust-version = "1.89"
+autotests = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -12,3 +13,7 @@ uuid = { version = "1", features = ["v4"] }
 [[bin]]
 name = "link-test-peer"
 path = "tests/peer.rs"
+
+[[test]]
+name = "subprocess"
+path = "tests/subprocess.rs"

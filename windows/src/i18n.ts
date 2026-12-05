@@ -7,9 +7,10 @@ export const locale = (): string => language() === 'zh' ? 'zh-CN' : 'en-US';
 const en: Record<string, string> = {
   '打开播放器':'Open player','打开日历':'Open calendar','自定义 GIF':'Custom GIF','进行中':'In progress','正在检查 XIsland…':'Checking XIsland…',
   '存储受保护，暂时无法恢复笔记快照':'Storage is protected; note snapshots cannot be restored yet.',
+  '删除布局方案？':'Delete this layout?','布局配置无效':'The layout configuration is invalid',
   '存储受保护，暂时不能保存播放器选择':'Storage is protected; player selection cannot be saved yet.',
   'XNook 启动失败：':'XNook could not start: ',
-  '概览':'Overview','音乐':'Music','日历':'Calendar','笔记':'Notes','文件架':'Files','设置':'Settings','播放器':'Player',
+  '概览':'Overview','画布':'Canvas','音乐':'Music','日历':'Calendar','笔记':'Notes','文件架':'Files','设置':'Settings','播放器':'Player',
   'XNook 工具面板':'XNook tools','展开 XNook':'Expand XNook','切换到 XIsland':'Switch to XIsland','切换中…':'Switching…','打开设置':'Open settings','收起面板':'Collapse panel','拖动窗口':'Drag window','工具导航':'Tools',
   '浏览器开发预览 · 数据仅保存在此浏览器 · 系统功能需 Windows 客户端':'Browser preview · Isolated browser storage · System features require Windows',
   '留一点空间给自己':'A little room for yourself','把此刻，放在眼前。':'Keep this moment close.','一次，只专注一件事':'One thing at a time','把日程、笔记和文件留在同一个任务里。':'Keep your schedule, notes and files together.',

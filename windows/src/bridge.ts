@@ -7,7 +7,11 @@ import { previewFileStatuses, type FileStatus } from './file-status';
 export interface PeerStatus { installed: boolean; running: boolean; compatible: boolean; detail: string }
 export interface CalendarFile { path: string; name: string; content: string }
 export interface GifInfo { id: string; name: string }
-export interface UpdateStatus { currentVersion: string; latestVersion: string | null; updateAvailable: boolean; url: string | null; checkedAt: string; message: string }
+export interface UpdateStatus { currentVersion: string; latestVersion: string | null; updateAvailable: boolean; url: string | null; downloadUrl: string | null; sha256: string | null; checkedAt: string; message: string }
+export interface ClaudeStatus { state: 'disabled' | 'starting' | 'listening' | 'failed'; lastError: string | null; port: number | null; hookAvailable: boolean; hookConfig: string | null }
+export interface CaptionStatus { state: 'idle' | 'starting' | 'running' | 'failed'; locale: 'zh-CN' | 'en-US' | string; message: string | null; lastError: string | null; startedAt: number | null; line: string | null; lineAt: number | null }
+export interface CaptionDevice { name: string; isDefault: boolean }
+export interface LicenseStatus { state: 'trial' | 'licensed' | 'needsConnection' | 'expired' | 'invalid' | 'unconfigured' | 'error'; kind: 'trial' | 'monthly' | 'annual' | 'lifetime'; serial: number | null; flags: number; daysLeft: number; trialEndsAt: string; activatedAt: string | null; deviceId: string; enforcement: boolean; message: string; deadline?: string | null; entitlementEndsAt?: string | null; canDeactivate?: boolean }
 export interface IslandPreferences { swipeEnabled: boolean; sensitivity: 'low' | 'medium' | 'high'; startupDisplay: 'lastUsed' | 'xnook' | 'xisland' }
 export type TrayAction = 'settings' | 'checkUpdates';
 export const native = isTauri();
@@ -67,7 +71,25 @@ export const bridge = {
   openCalendar: (path?: string): Promise<void> => native ? invoke('open_calendar', { path }) : Promise.resolve(requireNative()),
   reminder: (sound: Settings['reminderSound']): Promise<void> => native ? invoke('play_reminder_sound', { sound }) : Promise.resolve(requireNative()),
   updates: (force: boolean): Promise<UpdateStatus> => native ? invoke('check_updates', { force }) : Promise.resolve(requireNative()),
+  hotkeyStatus: (): Promise<{ accelerator: string | null; thread_id: number; running: boolean }> => native
+    ? invoke('hotkey_status') : Promise.resolve({ accelerator: null, thread_id: 0, running: false }),
+  claudeStatus: (): Promise<ClaudeStatus> => native
+    ? invoke('claude_status') : Promise.resolve({ state: 'disabled', lastError: null, port: null, hookAvailable: false, hookConfig: null }),
+  captionStatus: (): Promise<CaptionStatus> => native
+    ? invoke('caption_status') : Promise.resolve({ state: 'idle', locale: 'zh-CN', message: null, lastError: null, startedAt: null, line: null, lineAt: null }),
+  captionStart: (locale: 'zh-CN' | 'en-US', device: string): Promise<CaptionStatus> => native
+    ? invoke('caption_start', { locale, device: device || null }) : Promise.reject(new Error('实时字幕需要 Windows 客户端')),
+  captionDevices: (): Promise<CaptionDevice[]> => native ? invoke('caption_devices') : Promise.resolve([]),
+  licenseStatus: (): Promise<LicenseStatus> => native ? invoke('license_status') : Promise.resolve({ state: 'unconfigured', kind: 'trial', serial: null, flags: 0, daysLeft: 0, trialEndsAt: '', activatedAt: null, deviceId: '', enforcement: false, message: '浏览器预览不读取授权状态' }),
+  licenseConnect: (): Promise<LicenseStatus> => native ? invoke('license_start') : Promise.resolve(requireNative()),
+  licenseRefresh: (): Promise<LicenseStatus> => native ? invoke('license_refresh') : Promise.resolve(requireNative()),
+  licenseDeactivate: (): Promise<LicenseStatus> => native ? invoke('deactivate_license') : Promise.resolve(requireNative()),
+  activateLicense: (code: string): Promise<LicenseStatus> => native ? invoke('activate_license', { code }) : Promise.resolve(requireNative()),
+  captionStop: (): Promise<CaptionStatus> => native
+    ? invoke('caption_stop') : Promise.resolve({ state: 'idle', locale: 'zh-CN', message: null, lastError: null, startedAt: null, line: null, lineAt: null }),
   openUpdate: (): Promise<void> => native ? invoke('open_update_page') : Promise.resolve(requireNative()),
+  downloadUpdate: (): Promise<string> => native ? invoke('download_update') : Promise.resolve(requireNative()),
+  installUpdate: (path: string): Promise<void> => native ? invoke('install_update', { path }) : Promise.resolve(requireNative()),
   getIslandPreferences: (): Promise<IslandPreferences> => native ? invoke('island_get_preferences') : Promise.resolve({ swipeEnabled: true, sensitivity: 'medium', startupDisplay: 'lastUsed' }),
   setIslandPreferences: (preferences: IslandPreferences): Promise<IslandPreferences> => native ? invoke('island_set_preferences', { preferences }) : Promise.resolve(preferences),
   subscribe: async (onFiles: (paths: string[]) => void, onError: (message: string) => void, onExit: () => void, onDragging: (dragging: boolean) => void = () => {}, onCalendarTick: () => void = () => {}, onTrayAction: (action: TrayAction) => void | Promise<void> = () => {}): Promise<() => void> => {

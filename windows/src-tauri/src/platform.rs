@@ -23,7 +23,14 @@ pub fn play_sound(sound: &str) -> Result<(), String> {
     #[cfg(not(windows))] { Err("Windows 提示音只能在 Windows 客户端播放".into()) }
 }
 pub fn open_calendar(path: Option<&str>) -> Result<(), String> {
-    if let Some(path) = path { crate::files::read_calendar(path)?; return crate::files::open_file(path, false); }
+    if let Some(path) = path {
+        if path.starts_with("https://") {
+            crate::calendar_remote::validate_url(path)?;
+            #[cfg(windows)] { return win::shell_open(path); }
+            #[cfg(not(windows))] { return Err("打开日历订阅仅在 Windows 客户端提供".into()); }
+        }
+        crate::files::read_calendar(path)?; return crate::files::open_file(path, false);
+    }
     #[cfg(windows)] { win::shell_open("outlookcal:").map_err(|error|format!("系统没有可用的日历入口，请选择 ICS 原件打开：{error}")) }
     #[cfg(not(windows))] { Err("系统日历入口仅在 Windows 客户端提供".into()) }
 }
@@ -32,6 +39,13 @@ pub fn open_update_url(url: &str) -> Result<(), String> {
     if !url.starts_with(prefix) || url.len() > 2048 || url[prefix.len()..].is_empty() || url.chars().any(|c| c.is_control() || c == '"' || c == '\\') { return Err("更新地址不是已验证的 XNook GitHub 发布页".into()); }
     #[cfg(windows)] { win::shell_open(url) }
     #[cfg(not(windows))] { Err("打开更新页面仅在 Windows 客户端提供".into()) }
+}
+pub fn open_update_installer(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("exe") { return Err("更新安装包路径无效".into()); }
+    let text = path.to_str().ok_or("更新安装包路径不是有效 Unicode")?;
+    if text.chars().any(|c| c.is_control() || c == '"') { return Err("更新安装包路径包含非法字符".into()); }
+    #[cfg(windows)] { win::shell_open(text) }
+    #[cfg(not(windows))] { Err("更新安装包只能在 Windows 客户端运行".into()) }
 }
 
 pub fn matches_player_process(source: &str, executable: &str, app_id: Option<&str>) -> bool {
@@ -52,7 +66,7 @@ pub mod win {
     fn read_registry(root: HKEY, key: &str, name: &str, flags: u32) -> Result<Option<Vec<u8>>, String> {
         let key = wide(key); let name = wide(name); let mut size = 0;
         let code = unsafe { RegGetValueW(root,key.as_ptr(),name.as_ptr(),flags,std::ptr::null_mut(),std::ptr::null_mut(),&mut size) };
-        if code == ERROR_FILE_NOT_FOUND { return Ok(None); } if code != ERROR_SUCCESS { return Err(fail(code)); }
+        if code == ERROR_FILE_NOT_FOUND { return Ok(None); } else if code != ERROR_SUCCESS { return Err(fail(code)); }
         if size > 65536 { return Err("注册表数据超出上限".into()); }
         let mut bytes = vec![0; size as usize];
         let code = unsafe { RegGetValueW(root,key.as_ptr(),name.as_ptr(),flags,std::ptr::null_mut(),bytes.as_mut_ptr().cast(),&mut size) };
@@ -61,7 +75,7 @@ pub mod win {
     fn read_text(root: HKEY, key: &str, name: &str) -> Result<Option<String>, String> {
         read_registry(root,key,name,RRF_RT_REG_SZ)?.map(|bytes| {
             if bytes.len() % 2 != 0 { return Err("注册表字符串损坏".into()); }
-            let units: Vec<_> = bytes.chunks_exact(2).map(|pair|u16::from_le_bytes([pair[0],pair[1]])).take_while(|unit|*unit != 0).collect();
+            let units: Vec<_> = bytes.as_chunks::<2>().0.iter().map(|pair|u16::from_le_bytes(*pair)).take_while(|unit|*unit != 0).collect();
             String::from_utf16(&units).map_err(|_| "注册表字符串编码无效".into())
         }).transpose()
     }
@@ -88,6 +102,8 @@ pub mod win {
         if code != ERROR_SUCCESS && !(code == ERROR_FILE_NOT_FOUND && !enabled) { return Err(fail(code)); }
         let actual = get_login()?; if actual != enabled { return Err("Windows 登录项状态未按请求生效".into()); } Ok(actual)
     }
+    /// HWND 是不透明系统句柄，仅传给 Win32，不在 Rust 侧解引用。
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn copy_files(hwnd: HWND, paths: &[String]) -> Result<(), String> {
         let bytes = file_drop_bytes(paths)?;
         unsafe {
@@ -136,7 +152,7 @@ pub mod win {
         let mut search = Search { source, windows: Vec::new() };
         unsafe { EnumWindows(Some(visit), &mut search as *mut Search as LPARAM); }
         let window = search.windows.first().copied().ok_or("未找到与当前媒体来源一致的可见播放器窗口；请从任务栏打开")?;
-        unsafe { if IsIconic(window) != 0 { ShowWindow(window,SW_RESTORE); } if SetForegroundWindow(window) == 0 { return Err("Windows 未允许激活播放器，请从任务栏打开".into()); } }
+        unsafe { match IsIconic(window) { 0 => (), _ => { ShowWindow(window,SW_RESTORE); } } if SetForegroundWindow(window) == 0 { return Err("Windows 未允许激活播放器，请从任务栏打开".into()); } }
         Ok(())
     }
 }

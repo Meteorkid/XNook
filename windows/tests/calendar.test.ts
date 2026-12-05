@@ -6,6 +6,13 @@ const wrap = (events: string): string => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPROD
 const event = (properties: string): string => `BEGIN:VEVENT\r\n${properties}\r\nEND:VEVENT`;
 const source = (content: string): CalendarSource => ({ id:'calendar', name:'calendar.ics', path:'C:\\calendar.ics', importedAt:'2026-10-17T00:00:00.000Z', content });
 const expand = (content: string, from = '2026-10-01T00:00:00Z', to = '2026-11-01T00:00:00Z') => expandCalendar(source(content), new Date(from), new Date(to));
+/** 冻结墙钟，使“重复/组件预算”断言只依赖计数器，不受测试机速度影响。 */
+function withFrozenClock<T>(run: () => T): T {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => 0 }, configurable: true });
+  try { return run(); }
+  finally { if (original) Object.defineProperty(globalThis, 'performance', original); }
+}
 test('UTC 日程与中文折行、转义文本正确解析', () => {
   const result = expand(wrap(event('UID:1\r\nDTSTART:20261017T010000Z\r\nDTEND:20261017T020000Z\r\nSUMMARY:项目\r\n 会议\r\nDESCRIPTION:第一行\\n第二行\\,补充\r\nLOCATION:线上')));
   assert.equal(result.events.length, 1);
@@ -90,21 +97,25 @@ test('多个系列共用输出预算，不能分别绕过安全上限', () => {
 });
 
 test('整份日历的组件和重复迭代总量受限，不能按主事件重置预算', () => {
-  const many = Array.from({ length: 10001 }, (_, i) => event(`UID:${i}\r\nDTSTART:20261017T090000Z`)).join('\r\n');
-  assert.throws(() => expand(wrap(many)), /组件.*上限/);
-  const series = ['a', 'b'].map(uid => event(`UID:${uid}\r\nDTSTART:20000101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=14000`)).join('\r\n');
-  assert.throws(() => expand(wrap(series), '2040-01-01T00:00:00Z', '2040-02-01T00:00:00Z'), /重复.*上限/);
+  withFrozenClock(() => {
+    const many = Array.from({ length: 10001 }, (_, i) => event(`UID:${i}\r\nDTSTART:20261017T090000Z`)).join('\r\n');
+    assert.throws(() => expand(wrap(many)), /组件.*上限/);
+    const series = ['a', 'b'].map(uid => event(`UID:${uid}\r\nDTSTART:20000101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=14000`)).join('\r\n');
+    assert.throws(() => expand(wrap(series), '2040-01-01T00:00:00Z', '2040-02-01T00:00:00Z'), /重复.*上限/);
+  });
 });
 
 
 test('多个来源共用组件、重复迭代与输出总预算', () => {
-  const simple = (count: number) => wrap(Array.from({ length: count }, (_, i) => event(`UID:${i}\r\nDTSTART:20261017T090000Z`)).join('\r\n'));
-  const batch = (content: string) => [source(content), { ...source(content), id: 'other' }];
-  const range = [new Date('2026-10-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z')] as const;
-  assert.throws(() => expandCalendars(batch(simple(3000)), ...range), /输出总量.*上限/);
-  assert.throws(() => expandCalendars(batch(wrap(event('UID:old\r\nDTSTART:20000101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=14000'))), new Date('2040-01-01T00:00:00Z'), new Date('2040-02-01T00:00:00Z')), /重复.*上限/);
-  const cancelled = wrap(Array.from({ length: 6000 }, (_, i) => event(`UID:${i}\r\nSTATUS:CANCELLED`)).join('\r\n'));
-  assert.throws(() => expandCalendars(batch(cancelled), ...range), /组件.*上限/);
+  withFrozenClock(() => {
+    const simple = (count: number) => wrap(Array.from({ length: count }, (_, i) => event(`UID:${i}\r\nDTSTART:20261017T090000Z`)).join('\r\n'));
+    const batch = (content: string) => [source(content), { ...source(content), id: 'other' }];
+    const range = [new Date('2026-10-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z')] as const;
+    assert.throws(() => expandCalendars(batch(simple(3000)), ...range), /输出总量.*上限/);
+    assert.throws(() => expandCalendars(batch(wrap(event('UID:old\r\nDTSTART:20000101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=14000'))), new Date('2040-01-01T00:00:00Z'), new Date('2040-02-01T00:00:00Z')), /重复.*上限/);
+    const cancelled = wrap(Array.from({ length: 6000 }, (_, i) => event(`UID:${i}\r\nSTATUS:CANCELLED`)).join('\r\n'));
+    assert.throws(() => expandCalendars(batch(cancelled), ...range), /组件.*上限/);
+  });
 });
 
 test('重复日程长描述受总输出大小限制，避免小输入放大内存', () => {

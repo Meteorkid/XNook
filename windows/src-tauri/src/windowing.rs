@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn disabled_follow_preserves_monitor_and_missing_cursor_uses_primary() {
-        let displays = displays(); let mut policy = WindowPolicy::default(); policy.follow_mouse = false;
+        let displays = displays(); let mut policy = WindowPolicy { follow_mouse: false, ..WindowPolicy::default() };
         assert_eq!(policy.placement(&displays, Some(point(-1000.0, 0.0))).unwrap().monitor_id, "main");
         policy.follow_mouse = true;
         assert_eq!(policy.placement(&displays, Some(point(-1000.0, 0.0))).unwrap().monitor_id, "left");
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn fullscreen_is_monitor_specific_not_maximized_and_does_not_hide_interactions() {
-        let displays = displays(); let mut policy = WindowPolicy::default(); policy.hide_in_fullscreen = true;
+        let displays = displays(); let mut policy = WindowPolicy { hide_in_fullscreen: true, ..WindowPolicy::default() };
         assert!(!covers_display(displays[0].bounds, displays[0].bounds, false));
         assert!(policy.should_hide(Some((displays[0].bounds, true)), &displays[0]));
         assert!(!policy.should_hide(Some((displays[0].bounds, true)), &displays[1]));

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/macOS-1.5.0%20%E6%9C%80%E6%96%B0%E7%89%88-111111?logo=apple&logoColor=white" alt="macOS 1.5.0 最新版"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/macOS-1.6.0%20%E6%9C%80%E6%96%B0%E7%89%88-111111?logo=apple&logoColor=white" alt="macOS 1.6.0 最新版"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20%E9%A2%84%E5%8F%91%E5%B8%83-0ea5e9?logo=windows&logoColor=white" alt="Windows 0.5.1 预发布"></a>
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2014%2B%20%7C%20Windows%2010%201809%2B-4b5563" alt="平台要求">
   <img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E6%BA%90%E7%A0%81%E5%8F%AF%E7%94%A8%20%C2%B7%20%E9%9D%9E%E5%95%86%E4%B8%9A-7c3aed" alt="源码可用，非商业许可">
@@ -55,7 +55,7 @@ XNook 把一小块始终可用的区域留在屏幕顶端。它不是点一下�
 
 | 平台 | 版本 | 安装包 | 大小 | 状态 | 系统要求 |
 |---|---|---|---|---|---|
-| macOS | 1.5.0 | [XNook-1.5.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.5.0/XNook-1.5.0.dmg) | 6.2 MiB | 最新版 | macOS 14.0 或更高 |
+| macOS | 1.6.0 | [XNook-1.6.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.0/XNook-1.6.0.dmg) | 6.3 MiB | 最新版 | macOS 14.0 或更高 |
 | Windows | 0.5.1 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) | 4.2 MiB | 预发布 | Windows 10 1809+ x64、WebView2 |
 
 Windows 0.5.1 安装包目前使用本地自签名证书，不是正式商业代码签名。Windows SmartScreen 可能提示“未知发布者”；请先核对 SHA-256，再决定是否运行。
@@ -64,7 +64,7 @@ Windows 0.5.1 安装包目前使用本地自签名证书，不是正式商业代
 <summary>校验下载</summary>
 
 ```text
-bbf5e66e896a8ff3a05c813b9ec171c7d0a8407136fc277ad9e328edafecf760  XNook-1.5.0.dmg
+4704e0663a97d6ce912eaf4e8a33bd19e939a5888f414e2190174bd75540ef2a  XNook-1.6.0.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
@@ -155,7 +155,7 @@ Claude Code 完成提示在 macOS 走 Unix socket，在 Windows 走 `127.0.0.1` 
 
 ### macOS
 
-1. 下载 `XNook-1.5.0.dmg` 并打开。
+1. 下载 `XNook-1.6.0.dmg` 并打开。
 2. 把 `X Nook.app` 拖进 `/Applications`。
 3. 从“应用程序”启动。日历、自动化、屏幕录制或语音识别权限只在对应功能需要时申请。
 4. 如果 macOS 阻止首次启动，打开 **系统设置 → 隐私与安全性**，对 `X Nook.app` 选择 **仍要打开**。
@@ -261,7 +261,7 @@ Windows 客户端刻意使用平台栈：顶部表面用 Win32 窗口样式，�
 
 ## 版本命名
 
-- macOS：标题 `XNook macOS <版本>`，标签 `v<版本>`——当前为 **XNook macOS 1.5.0**，标签 `v1.5.0`。
+- macOS：标题 `XNook macOS <版本>`，标签 `v<版本>`——当前为 **XNook macOS 1.6.0**，标签 `v1.6.0`。
 - Windows：标题 `XNook Windows <版本>`，标签 `windows-v<版本>`——当前为 **XNook Windows 0.5.1**，标签 `windows-v0.5.1`。
 
 所有当前 Release 标题都同时写明平台和版本；历史 macOS Release 也已统一为 `XNook macOS <版本>` 格式。标签方案保持不变，因为下载链接和更新检查都指向它。

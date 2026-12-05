@@ -1,6 +1,7 @@
 import SwiftUI
 import EventKit
 import AppKit
+import Combine
 
 /// 纯内容面板，窗口与悬停逻辑由 NotchContentView 管理。
 struct ExpandedPanelView: View {
@@ -16,6 +17,9 @@ struct ExpandedPanelView: View {
     @Binding var calendarRecenterTrigger: Int
     let enabledWidgets: [Widget]
     let panelWidth: CGFloat
+    /// 换页期间面板背景的显示宽度。内容根容器和顶部必须和背景同宽同中心，
+    /// 不能只放宽外层 proposal 而让内部按固有宽度顶在最左边。
+    let panelDisplayWidth: CGFloat
     let mediaManager: MediaManager
     let calendarManager: CalendarManager
     let notesManager: NotesManager
@@ -44,6 +48,12 @@ struct ExpandedPanelView: View {
     var pendingTasks: PendingTaskCoordinator? = nil
     var activityCoordinator: PanelActivityCoordinator? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
+    var overviewWidth: CGFloat? = nil
+    var mediaWidth: CGFloat? = nil
+    var visiblePanelHeight: CGFloat? = nil
+    var transitionAvailableHeight: CGFloat? = nil
+    var transitionManualHeight: CGFloat? = nil
+    var onMediaWindowSizeChanged: () -> Void = {}
     @State private var showsFallbackInbox = false
     @State private var layoutEditor = PanelLayoutEditingSession()
     @State private var layoutSelection: PanelModuleID = .media
@@ -55,6 +65,8 @@ struct ExpandedPanelView: View {
     @State private var editorToolbarHeight: CGFloat = 0
     @State private var showsLayoutLibrary = false
     @State private var layoutProfiles: PanelLayoutProfileStore?
+    @State private var pageMeasurements: [Bool: ExpandedPanelMeasurement] = [:]
+    @State private var artworkFrames: [Bool: CGRect] = [:]
     /// 媒体卡片两端共用的坐标系：面板内容区左上角。
     ///
     /// 不能用 `.global`：它是**窗口内坐标**，而窗口换页时会居中缩放（800 ⇄ 460），
@@ -66,14 +78,14 @@ struct ExpandedPanelView: View {
         layoutEditor.isEditing ? layoutEditor.draft : layoutStore?.configuration
             ?? .legacy(enabledWidgetIDs: Set(enabledWidgets.map(\.rawValue)), showHistory: showHistory)
     }
-    private var usesDefaultContentFit: Bool {
+    private func usesDefaultContentFit(isOverview: Bool) -> Bool {
         layoutStore?.shouldFitDefaultContent(automaticallyFit: PanelHeightMode.fitsDefaultContent(
             storedValue: panelHeightMode, legacyAutomaticallyFit: panelAutoSize),
-            isEditing: layoutEditor.isEditing, isOverview: selectedWidget == nil) == true
+            isEditing: layoutEditor.isEditing, isOverview: isOverview) == true
     }
-    private var layoutSignature: String {
+    private func layoutSignature(for widget: Widget?) -> String {
         layoutStore == nil ? "" : PanelGridGeometry.measurementSignature(
-            for: dashboardConfiguration, fitsContent: usesDefaultContentFit)
+            for: dashboardConfiguration, fitsContent: usesDefaultContentFit(isOverview: widget == nil))
     }
 
     @AppStorage("panelAutoSize") private var panelAutoSize = SettingsDefaults.bool(for: "panelAutoSize")
@@ -83,18 +95,32 @@ struct ExpandedPanelView: View {
     @AppStorage("islandBackgroundStyle") private var backgroundStyle = SettingsDefaults.string(for: "islandBackgroundStyle")
 
     private var shouldReduceMotion: Bool { reduceMotion || systemReduceMotion }
+    private var mediaTransition: MediaPageTransition? { cardMorph.transition }
+    private var transitionDestination: Widget? { mediaTransition?.toDetail == true ? .media : nil }
+    private var artworkInFlight: Bool { mediaTransition?.artwork != nil }
+    private var transitioning: Bool { mediaTransition != nil }
+
     private var usesCompactDetailHeader: Bool { selectedWidget != nil && panelWidth < 240 }
     private var showsLayoutEditorButton: Bool {
         layoutStore != nil && !layoutEditor.isEditing && !usesCompactDetailHeader
     }
-    private var headerTopInset: CGFloat {
+    private func headerTopInset(at width: CGFloat, selection: Widget?) -> CGFloat {
         ExpandedPanelLayout.headerTopInset(
-            width: panelWidth,
+            width: width,
             deadZoneWidth: deadZone.width,
             deadZoneHeight: deadZone.height,
             toolbarWidth: max(showsLayoutEditorButton ? 94 : 60,
-                selectedWidget == nil ? 0 : usesCompactDetailHeader ? 68 : 100)
+                selection == nil ? 0 : width < 240 ? 68 : 100)
         )
+    }
+
+    private var headerTopInset: CGFloat {
+        guard let transition = mediaTransition else {
+            return headerTopInset(at: panelWidth, selection: selectedWidget)
+        }
+        let from = headerTopInset(at: transition.sourceSize.width, selection: selectedWidget)
+        let to = headerTopInset(at: transition.targetWidth, selection: transitionDestination)
+        return from + (to - from) * transition.progress
     }
 
     var body: some View {
@@ -124,76 +150,50 @@ struct ExpandedPanelView: View {
                         }
                     }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: IslandTokens.Spacing.compact) {
-                    if let activityCoordinator, let event = activityCoordinator.current {
-                        PanelActivitySummaryView(event: event,
-                            onDismiss: { activityCoordinator.dismissCurrent(event) },
-                            onAction: { activityCoordinator.performCurrentAction(event) })
-                            .accessibilityIdentifier("panelActivitySummary")
-                    }
-                    // 两页叠在同一位置，且**硬切**，不做交叉淡入。
-                    //
-                    // 1.1.4.2 试过三种写法，只有硬切能保证新页一次铺开：
-                    //    a. 作为 VStack 兄弟节点 → 转场期间两页同时占位，高度先涨到两页之和再回落；
-                    //    b. 叠放 + 交叉淡入 → 退场中的旧页仍按旧宽度布局，被窄容器裁掉右半截；
-                    //    c. 叠放 + 硬切 → 新页在正确的宽度下一次性铺开。
-                    // 1.4.4 给媒体卡片加英雄转场时又踩了一次：`matchedGeometryEffect` 在这个
-                    // 自定义 Layout（`PanelDashboardLayout` 直接 place 到算好的 frame）里不插值，
-                    // 卡片是一帧到位的；而 `.animation(value:)` 还会给页面切换套上默认的
-                    // 透明度转场，于是详情页半透明地叠在概览上，出现重影。
-                    // 现在改成显式几何：见 `CardMorphIn`，由它把卡片从源矩形缩放到自身矩形。
-                    ZStack(alignment: .topLeading) {
-                        if selectedWidget == nil {
-                            overviewPage
-                        } else if let selectedWidget {
-                            detailPage(selectedWidget)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .coordinateSpace(name: Self.cardSpace)
-                    .onPreferenceChange(MediaCardFrameKey.self) { frames in
-                        // 只收**当前页**那一端的测量。换页那一拍离场的卡片还会报一次
-                        // 被压扁的矩形（详情页退场时实测 444x124），收进来就会污染下一段
-                        // 转场的起点。
-                        let expected: Bool? = selectedWidget == nil ? false
-                            : (selectedWidget == .media ? true : nil)
-                        guard let expected, let rect = frames[expected], rect.width > 1, rect.height > 1 else { return }
-                        cardMorph.frames[expected] = rect
-                    }
+            ZStack(alignment: .top) {
+                if selectedWidget == nil || mediaTransition?.toDetail == false {
+                    page(.none, width: stagedWidth(for: nil))
                 }
-                .padding(ExpandedPanelLayout.outerPadding)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(key: PanelContentHeightKey.self, value: ExpandedPanelMeasurement(
-                            width: panelWidth,
-                            height: geometry.size.height + ExpandedPanelLayout.headerHeight + headerTopInset
-                                + (layoutEditor.isEditing ? editorToolbarHeight : 0),
-                            selectedWidget: selectedWidget,
-                            enabledWidgets: enabledWidgets,
-                            layoutSignature: layoutSignature,
-                            isEditingLayout: layoutEditor.isEditing
-                        ))
-                    }
+                if selectedWidget == .media || mediaTransition?.toDetail == true {
+                    page(.media, width: stagedWidth(for: .media))
+                }
+                if let selectedWidget, selectedWidget != .media {
+                    page(selectedWidget, width: panelWidth)
                 }
             }
-            // 隐藏滚动条，避免传统 scroller 占用 17pt 宽度导致正文按“滚动条宽度”
-            // 反复重排：窄面板下曾在 400pt 高时量出 1063pt、放大窗口后又缩回 929pt。
-            .scrollIndicators(.never)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("expandedPanelBody")
-            .expandedPanelDebugFrame(id: "expandedPanelBody")
-            .onPreferenceChange(PanelContentHeightKey.self) { measurement in
-                if let measurement { onMeasurement(measurement) }
+            .frame(width: panelDisplayWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .topLeading) {
+                if let transition = mediaTransition, let artwork = transition.artwork {
+                    MediaArtworkHeroView(mediaManager: mediaManager,
+                        frame: artwork.frame(progress: transition.progress, panelWidth: panelDisplayWidth))
+                }
             }
+            .clipped()
+        }
+        .frame(width: panelDisplayWidth, alignment: .top)
+        .onReceive(cardMorph.selectionRequests) { select($0) }
+        .task(id: mediaTransition?.id) {
+            if let id = mediaTransition?.id { await runMediaTransition(id: id) }
+        }
+        .onChange(of: selectedWidget) { _, selection in
+            if let transition = mediaTransition, selection != (transition.toDetail ? nil : .media) {
+                cancelMediaTransition()
+            }
+        }
+        .onChange(of: overviewWidth) { _, _ in cancelMediaTransition() }
+        .onChange(of: mediaWidth) { _, _ in cancelMediaTransition() }
+        .onChange(of: shouldReduceMotion) { _, reduced in
+            if reduced, mediaTransition != nil { finishMediaTransition() }
         }
         .expandedPanelDebugCoordinateSpace()
         .onPreferenceChange(PanelEditorToolbarHeightKey.self) { height in
             guard height.isFinite, height >= 0, abs(editorToolbarHeight - height) > 0.5 else { return }
             editorToolbarHeight = height
         }
-        .onAppear { handleEditRequest() }
+        .onAppear {
+            handleEditRequest()
+        }
         .onChange(of: editRequest) { _, _ in handleEditRequest() }
         .onChange(of: layoutEditor.isEditing) { _, editing in
             onEditingChanged(editing)
@@ -209,7 +209,12 @@ struct ExpandedPanelView: View {
             reportInteractions()
             onLinksPresentationChanged(!linkingModules.intersection(visibleModuleIDs).isEmpty)
         }
-        .onDisappear { onEditingChanged(false); onInteractionChanged(false); onLinksPresentationChanged(false) }
+        .onDisappear {
+            cancelMediaTransition()
+            onEditingChanged(false)
+            onInteractionChanged(false)
+            onLinksPresentationChanged(false)
+        }
         .popover(isPresented: $showsLayoutLibrary) {
             if let layoutProfiles {
                 PanelLayoutLibraryView(store: layoutProfiles, currentLayout: layoutEditor.draft,
@@ -232,7 +237,8 @@ struct ExpandedPanelView: View {
             Text(L10n.localized(zh: "只重置组件排列，原布局会留作备份；笔记、文件和任务不受影响。", en: "Only the layout is reset and backed up. Notes, files and tasks are retained."))
         }
         .onExitCommand {
-            if showsLayoutLibrary { showsLayoutLibrary = false }
+            if transitioning { cancelMediaTransition() }
+            else if showsLayoutLibrary { showsLayoutLibrary = false }
             else if layoutEditor.isEditing { layoutEditor.cancel() }
             else if selectedWidget != nil { select(nil) }
             else { onClose() }
@@ -265,6 +271,7 @@ struct ExpandedPanelView: View {
             }
             .frame(height: IslandTokens.Layout.headerHeight)
         }
+        .frame(width: headerDisplayWidth)
         .frame(height: IslandTokens.Layout.headerHeight + headerTopInset)
     }
 
@@ -290,58 +297,48 @@ struct ExpandedPanelView: View {
         PanelHeaderButton(icon: icon, title: help, reduceMotion: shouldReduceMotion, action: action)
     }
 
+    /// 顶部宽度直接取面板显示宽度，左右两边与背景边缘同步收缩。
+    private var headerDisplayWidth: CGFloat { panelDisplayWidth }
+
     private var navigation: some View {
-        Group {
+        ViewThatFits(in: .horizontal) {
+            navigationButtons(showsTitles: true)
+                .fixedSize(horizontal: true, vertical: false)
             if selectedWidget != nil {
-                Button {
-                    guard !notesManager.isEditing || notesManager.closeEditor() else { return }
-                    select(nil)
-                } label: {
-                    HStack(spacing: usesCompactDetailHeader ? 4 : 8) {
-                        Image(systemName: "square.grid.2x2")
-                        Text(L10n.panelOverview).lineLimit(1)
-                    }
-                        .font(.system(size: usesCompactDetailHeader ? 12 : IslandTokens.Font.body, weight: .medium))
-                        .padding(.horizontal, usesCompactDetailHeader ? 4 : 8)
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help(L10n.panelBack)
-                .accessibilityLabel(L10n.panelOverview)
-                .accessibilityIdentifier("expandedPanelOverview")
-                .expandedPanelDebugFrame(id: "expandedPanelOverview")
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: IslandTokens.Spacing.compact) {
-                        Text("Nook")
-                            .font(.system(size: IslandTokens.Font.title, weight: .semibold, design: .rounded))
-                        navigationButtons(showsTitles: true)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    navigationButtons(showsTitles: true)
-                        .fixedSize(horizontal: true, vertical: false)
-                    navigationButtons(showsTitles: false)
-                        .fixedSize(horizontal: true, vertical: false)
+                HStack(spacing: IslandTokens.Spacing.tight) {
+                    overviewNavigationButton(showsTitle: true)
                     navigationMenu
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                overviewNavigationButton(showsTitle: true)
+                overviewNavigationButton(showsTitle: false)
+            } else {
+                navigationButtons(showsTitles: false)
+                    .fixedSize(horizontal: true, vertical: false)
+                navigationMenu
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("expandedPanelNavigation")
         .disabled(layoutEditor.isEditing)
+        .allowsHitTesting(!transitioning)
         .expandedPanelDebugFrame(id: "expandedPanelNavigation")
     }
 
     private func navigationButtons(showsTitles: Bool) -> some View {
         HStack(spacing: IslandTokens.Spacing.tight) {
-            navigationButton(title: L10n.panelOverview, icon: "square.grid.2x2", widget: nil, showsTitle: showsTitles)
+            overviewNavigationButton(showsTitle: showsTitles)
             ForEach(navigationWidgets, id: \.self) { widget in
                 navigationButton(title: widget.localizedName, icon: widget.icon, widget: widget, showsTitle: showsTitles)
             }
         }
+    }
+
+    private func overviewNavigationButton(showsTitle: Bool) -> some View {
+        navigationButton(title: L10n.panelOverview, icon: selectedWidget == nil ? "square.grid.2x2" : "chevron.left",
+            widget: nil, showsTitle: showsTitle)
+            .expandedPanelDebugFrame(id: "expandedPanelOverview")
     }
 
     private var navigationMenu: some View {
@@ -376,6 +373,13 @@ struct ExpandedPanelView: View {
 
     private func navigationButton(title: String, icon: String, widget: Widget?, showsTitle: Bool) -> some View {
         let isSelected = selectedWidget == widget
+        let selectionOpacity: Double
+        if let transition = mediaTransition {
+            if isSelected { selectionOpacity = 1 - Double(transition.progress) }
+            else { selectionOpacity = widget == transitionDestination ? Double(transition.progress) : 0 }
+        } else {
+            selectionOpacity = isSelected ? 1 : 0
+        }
         return Button { select(widget) } label: {
             HStack(spacing: IslandTokens.Spacing.inline) {
                 Image(systemName: icon)
@@ -384,13 +388,18 @@ struct ExpandedPanelView: View {
             .font(.system(size: IslandTokens.Font.body, weight: .medium))
             .padding(.horizontal, showsTitle ? 8 : 0)
             .frame(minWidth: 28, minHeight: 28)
-            .background(isSelected ? IslandStyle.insetFill(for: colorScheme) : .clear)
+            .background {
+                RoundedRectangle(cornerRadius: IslandTokens.Radius.control)
+                    .fill(IslandStyle.insetFill(for: colorScheme))
+                    .opacity(selectionOpacity)
+            }
             .clipShape(RoundedRectangle(cornerRadius: IslandTokens.Radius.control))
             .fixedSize()
         }
         .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
+        .help(widget == nil && selectedWidget != nil ? L10n.panelBack : title)
+        .accessibilityLabel(widget == nil && selectedWidget != nil ? L10n.panelBack : title)
+        .accessibilityIdentifier(widget == nil ? "expandedPanelOverview" : "expandedPanelNav-\(widget!.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -423,7 +432,7 @@ struct ExpandedPanelView: View {
     /// 错误提示、组件网格、待办入口全部叠在同一坐标（实测待办入口与笔记卡片
     /// 同为 y=49）。这里统一收进一个纵向容器，显式规定先网格后任务。
     @ViewBuilder
-    private var overviewPage: some View {
+    private func overviewPage(width pageWidth: CGFloat) -> some View {
         if let layoutStore {
             VStack(alignment: .leading, spacing: ExpandedPanelLayout.columnSpacing) {
                 if let layoutEntryError {
@@ -437,9 +446,9 @@ struct ExpandedPanelView: View {
                 }
                 PanelDashboardGrid(
                     configuration: Binding(get: { dashboardConfiguration }, set: { if layoutEditor.isEditing { layoutEditor.draft = $0 } }),
-                    selection: $layoutSelection, width: max(1, panelWidth - ExpandedPanelLayout.outerPadding * 2),
+                    selection: $layoutSelection, width: max(1, pageWidth - ExpandedPanelLayout.outerPadding * 2),
                     isEditing: layoutEditor.isEditing, summary: moduleSummary, moduleFill: moduleFill,
-                    fitsContent: usesDefaultContentFit
+                    fitsContent: usesDefaultContentFit(isOverview: true)
                 ) { item, size in moduleView(item.id, size: size) }
                 if showTaskInboxShortcut, let pendingTasks, !layoutEditor.isEditing,
                    !visibleModuleIDs.contains(.currentTask), !visibleModuleIDs.contains(.recentTasks) {
@@ -454,7 +463,7 @@ struct ExpandedPanelView: View {
                     }
                 }
             }
-            .frame(width: max(0, panelWidth - ExpandedPanelLayout.outerPadding * 2), alignment: .topLeading)
+            .frame(width: max(0, pageWidth - ExpandedPanelLayout.outerPadding * 2), alignment: .topLeading)
         } else {
             VStack(alignment: .leading, spacing: ExpandedPanelLayout.columnSpacing) {
                 if enabledWidgets.isEmpty {
@@ -464,51 +473,194 @@ struct ExpandedPanelView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, IslandTokens.Spacing.group)
                 } else {
-                    overview
+                    overview(forWidth: pageWidth)
                 }
                 focusContent
             }
-            .frame(width: max(0, panelWidth - ExpandedPanelLayout.outerPadding * 2), alignment: .topLeading)
+            .frame(width: max(0, pageWidth - ExpandedPanelLayout.outerPadding * 2), alignment: .topLeading)
         }
     }
 
     private func detailPage(_ widget: Widget) -> some View {
-        let card = widgetView(for: widget, isDetail: true)
+        widgetView(for: widget, isDetail: true)
             .padding(ExpandedPanelLayout.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(moduleFill, in: RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet))
-        return Group {
-            if widget == .media {
-                card
-                    // 上报器必须在 `CardMorphIn` **外面**：`scaleEffect` 会缩放子树，
-                    // 挂在里面量到的是渲染后的矩形，缓存下来就成了下一段动画的错误起点。
-                    .modifier(CardMorphIn(source: cardMorph.source(forDetail: true)))
-                    .modifier(MediaCardFrameReporter(isDetail: true))
-            } else {
-                card
+    }
+
+    private func stagedWidth(for widget: Widget?) -> CGFloat {
+        guard let transition = mediaTransition else { return panelWidth }
+        return widget == selectedWidget ? transition.sourceSize.width : transition.targetWidth
+    }
+
+    private func page(_ widget: Widget?, width: CGFloat) -> some View {
+        let active = widget == selectedWidget
+        let isDetail = widget == .media
+        let opacity = mediaTransition?.opacity(isSource: active) ?? 1
+        let scale = transitioning && width > 0 ? min(1, panelDisplayWidth / width) : 1
+        return ScrollView {
+            VStack(alignment: .leading, spacing: IslandTokens.Spacing.compact) {
+                if let activityCoordinator, let event = activityCoordinator.current {
+                    PanelActivitySummaryView(event: event,
+                        onDismiss: { activityCoordinator.dismissCurrent(event) },
+                        onAction: { activityCoordinator.performCurrentAction(event) })
+                        .accessibilityIdentifier("panelActivitySummary")
+                }
+                if let widget {
+                    detailPage(widget)
+                        .frame(width: max(0, width - ExpandedPanelLayout.outerPadding * 2), alignment: .topLeading)
+                } else {
+                    overviewPage(width: width)
+                }
             }
+            .padding(ExpandedPanelLayout.outerPadding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: PanelContentHeightKey.self, value: ExpandedPanelMeasurement(
+                        width: width,
+                        height: geometry.size.height + ExpandedPanelLayout.headerHeight
+                            + headerTopInset(at: width, selection: widget)
+                            + (layoutEditor.isEditing ? editorToolbarHeight : 0),
+                        selectedWidget: widget, enabledWidgets: enabledWidgets,
+                        layoutSignature: layoutSignature(for: widget), isEditingLayout: layoutEditor.isEditing
+                    ))
+                }
+            }
+        }
+        .frame(width: width)
+        .coordinateSpace(name: Self.cardSpace)
+        .scrollIndicators(.never)
+        // 排版一直使用端点宽度。过渡中的宽页从中心收进视口，避免裁去两侧控件。
+        .scaleEffect(scale, anchor: .top)
+        .opacity(opacity)
+        .allowsHitTesting(active && !transitioning)
+        .accessibilityHidden(!active)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("expandedPanelBody")
+        .expandedPanelDebugFrame(id: "expandedPanelBody")
+        .environment(\.mediaAmbientAnimationEnabled, ambientAnimationEnabled && active && !transitioning)
+        .onPreferenceChange(PanelContentHeightKey.self) { measurement in
+            if let measurement {
+                if widget == nil || isDetail { pageMeasurements[isDetail] = measurement }
+                if active { onMeasurement(measurement) }
+            }
+        }
+        .onPreferenceChange(MediaArtworkFrameKey.self) { frame in
+            if widget == nil || isDetail { artworkFrames[isDetail] = frame }
         }
     }
 
-    // MARK: - 换页
-
-    /// 换页时给卡片英雄转场准备源矩形。
-    ///
-    /// 必须**先**写形变、**再**改 `selectedWidget`，两处在同一个 runloop 里 SwiftUI 会合并成
-    /// 一次求值，详情卡片首帧就带着正确的 source；晚一拍补的话首帧已经是终态，动画整段不会出现。
     private func select(_ widget: Widget?) {
+        if transitioning {
+            if widget == transitionDestination { return }
+            cancelMediaTransition()
+        }
         guard widget != selectedWidget else { return }
-        cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil))
-        selectedWidget = widget
+        if widget == nil, notesManager.isEditing, !notesManager.closeEditor() { return }
+        let fromMedia = selectedWidget == .media
+        let toMedia = widget == .media
+        guard !shouldReduceMotion, !layoutEditor.isEditing,
+              (selectedWidget == nil && toMedia) || (fromMedia && widget == nil),
+              let source = pageMeasurements[fromMedia],
+              abs(source.width - panelWidth) < 0.5 else {
+            selectedWidget = widget
+            return
+        }
+        pageMeasurements[toMedia] = nil
+        artworkFrames[toMedia] = nil
+        cardMorph.transition = MediaPageTransition(
+            toDetail: toMedia,
+            sourceSize: CGSize(width: source.width, height: visiblePanelHeight ?? boundedHeight(source.height)),
+            targetWidth: (toMedia ? mediaWidth : overviewWidth) ?? panelWidth
+        )
     }
 
-    /// 菜单里的 Picker 只能拿到 Binding，套一层让选择走同一条路径。
     private var selectionBinding: Binding<Widget?> {
         Binding(get: { selectedWidget }, set: { select($0) })
     }
 
-    private var overview: some View {
-        let count = ExpandedPanelLayout.columnCount(width: panelWidth, widgetCount: enabledWidgets.count)
+    private func boundedHeight(_ measured: CGFloat) -> CGFloat {
+        let manualHeight = SettingsDefaults.double(for: "panelBaseHeight")
+        let maximum = ExpandedPanelLayout.maximumHeight(
+            availableHeight: transitionAvailableHeight ?? 900,
+            automaticallyFit: PanelHeightMode.resolved(storedValue: panelHeightMode,
+                legacyAutomaticallyFit: panelAutoSize) == .automatic,
+            manualMaxHeight: transitionManualHeight ?? manualHeight)
+        return ExpandedPanelLayout.height(measuredContentHeight: measured, maximumHeight: maximum)
+    }
+
+    @MainActor
+    private func runMediaTransition(id: UUID) async {
+        let waitUntil = ProcessInfo.processInfo.systemUptime + 0.2
+        while !Task.isCancelled, let transition = mediaTransition, transition.id == id {
+            if let target = pageMeasurements[transition.toDetail],
+               abs(target.width - transition.targetWidth) < 0.5 {
+                var prepared = transition
+                let targetSize = CGSize(width: transition.targetWidth, height: boundedHeight(target.height))
+                prepared.targetHeight = targetSize.height
+                // 将两页横坐标都换算到面板中心。窗口变宽/变窄时无需重新测量端点。
+                if let from = visibleArtwork(for: !transition.toDetail, panelSize: transition.sourceSize),
+                   let to = visibleArtwork(for: transition.toDetail, panelSize: targetSize) {
+                    prepared.artwork = MediaArtworkTransition(
+                        source: from.offsetBy(dx: -transition.sourceSize.width / 2, dy: 0),
+                        destination: to.offsetBy(dx: -transition.targetWidth / 2, dy: 0)
+                    )
+                }
+                cardMorph.transition = prepared
+                onMediaWindowSizeChanged()
+                break
+            }
+            if ProcessInfo.processInfo.systemUptime >= waitUntil {
+                finishMediaTransition()
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+
+        // 给窗口一轮布局以容纳目标页，再开始第一帧。后续所有视图共享一个单调时钟。
+        try? await Task.sleep(for: .milliseconds(16))
+        let started = ProcessInfo.processInfo.systemUptime
+        while !Task.isCancelled, var transition = mediaTransition, transition.id == id {
+            transition.progress = MediaPageTransition.easedProgress(
+                elapsed: ProcessInfo.processInfo.systemUptime - started)
+            if transition.progress >= 1 {
+                finishMediaTransition()
+                return
+            }
+            cardMorph.transition = transition
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    private func visibleArtwork(for isDetail: Bool, panelSize: CGSize) -> CGRect? {
+        guard let rect = artworkFrames[isDetail], rect.width > 1, rect.height > 1 else { return nil }
+        let inset = headerTopInset(at: panelSize.width, selection: isDetail ? .media : nil)
+        let bodyHeight = max(0, panelSize.height - ExpandedPanelLayout.headerHeight - inset)
+        let viewport = CGRect(x: 0, y: 0, width: panelSize.width, height: bodyHeight)
+        return viewport.insetBy(dx: -0.5, dy: -0.5).contains(rect) ? rect : nil
+    }
+
+    private func finishMediaTransition() {
+        guard let transition = mediaTransition else { return }
+        let destination: Widget? = transition.toDetail ? .media : nil
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selectedWidget = destination
+            if let measurement = pageMeasurements[transition.toDetail] { onMeasurement(measurement) }
+            cancelMediaTransition()
+        }
+    }
+
+    private func cancelMediaTransition() {
+        guard transitioning else { return }
+        cardMorph.transition = nil
+        onMediaWindowSizeChanged()
+    }
+
+    private func overview(forWidth width: CGFloat) -> some View {
+        let count = ExpandedPanelLayout.columnCount(width: width, widgetCount: enabledWidgets.count)
         let mediaColumn = count == enabledWidgets.count ? enabledWidgets.firstIndex(of: .media) : nil
         return PanelWidgetGrid(columns: count, emphasizedColumn: mediaColumn) {
             ForEach(enabledWidgets, id: \.self) { widget in
@@ -539,7 +691,8 @@ struct ExpandedPanelView: View {
     private func widgetView(for widget: Widget, isDetail: Bool) -> some View {
         switch widget {
         case .media:
-            MediaWidgetView(mediaManager: mediaManager, isDetail: isDetail, onShowAll: { select(.media) })
+            MediaWidgetView(mediaManager: mediaManager, isDetail: isDetail, onShowAll: { select(.media) },
+                            reportsArtworkFrame: true, hidesArtwork: artworkInFlight)
         case .calendar:
             CalendarWidgetView(
                 calendarManager: calendarManager,
@@ -562,7 +715,8 @@ struct ExpandedPanelView: View {
         }
         guard !notesManager.isEditing || notesManager.closeEditor() else { return }
         layoutEntryError = nil
-        select(nil)
+        cancelMediaTransition()
+        selectedWidget = nil
         layoutEditor.begin(from: layoutStore)
         if layoutEditor.isEditing {
             if !layoutEditor.draft.visibleItems.contains(where: { $0.id == layoutSelection }) {
@@ -608,14 +762,10 @@ struct ExpandedPanelView: View {
     private func moduleView(_ id: PanelModuleID, size: CGSize) -> some View {
         switch id {
         case .media:
-            MediaWidgetView(mediaManager: mediaManager, isDetail: false, onShowAll: { select(.media) }, availableHeight: size.height)
+            MediaWidgetView(mediaManager: mediaManager, isDetail: false, onShowAll: { select(.media) },
+                            availableHeight: size.height, reportsArtworkFrame: true, hidesArtwork: artworkInFlight)
                 .environment(\.mediaAmbientAnimationEnabled,
-                    ambientAnimationEnabled && visibleModuleIDs.contains(.media) && !layoutEditor.isEditing)
-                // 概览端的矩形上报 + 反向变形（从详情卡片缩回网格位置）。
-                // 只在非编辑态挂，避免布局编辑器里的预览卡跟着动。
-                .modifier(CardMorphIn(source: layoutEditor.isEditing ? nil
-                    : cardMorph.source(forDetail: false)))
-                .modifier(MediaCardFrameReporter(isDetail: false, enabled: !layoutEditor.isEditing))
+                    ambientAnimationEnabled && visibleModuleIDs.contains(.media) && !layoutEditor.isEditing && !transitioning)
         case .calendar:
             CalendarWidgetView(calendarManager: calendarManager, recenterTrigger: $calendarRecenterTrigger,
                 onStartFocus: onStartFocus, isDetail: false, onShowAll: { select(.calendar) }, availableHeight: size.height)
@@ -636,130 +786,6 @@ struct ExpandedPanelView: View {
         }
     }
 
-}
-
-/// 媒体卡片两端的矩形上报。两端都量同一个窗口坐标系，换页时才能互相换算。
-private struct MediaCardFrameReporter: ViewModifier {
-    let isDetail: Bool
-    var enabled = true
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.background {
-                GeometryReader { geometry in
-                    Color.clear.preference(key: MediaCardFrameKey.self,
-                                           value: [isDetail: geometry.frame(in: .named(ExpandedPanelView.cardSpace))])
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-private struct MediaCardFrameKey: PreferenceKey {
-    static var defaultValue: [Bool: CGRect] = [:]
-    static func reduce(value: inout [Bool: CGRect], nextValue: () -> [Bool: CGRect]) {
-        value.merge(nextValue()) { _, next in next }
-    }
-}
-
-/// 换页时的卡片英雄转场：把卡片**从源矩形缩放到自身矩形**。
-///
-/// 为什么不用 `matchedGeometryEffect`：这里的网格是自定义 `Layout`（`PanelDashboardLayout`
-/// 直接 `place` 到算好的 frame），几何效果不会插值；实测详情卡片在换页那一帧就是终态尺寸，
-/// 只有原点是瞬移的。而且它需要换页过程带 `withAnimation`，那会把面板宽度也做成弹簧，
-/// 新页面的测量会被 `ExpandedPanelMeasurement.matches` 的 0.5pt 门限挡掉（1.4.2 的闪烁根因）。
-///
-/// 这里改成完全显式：源矩形由换页入口记录，目标就是卡片自己的**布局矩形**，
-/// 插值只落在渲染层（`scaleEffect` + `offset` 不参与布局）。
-///
-/// 三个必须踩过的坑：
-///   1. 偏移要按**实时**布局矩形算，不能冻结一份。窗口比内容矮的那一瞬整页会被顶上去
-///      47pt，冻结基线的话布局一落位，卡片就被"布局位移 + 旧偏移"顶出去。
-///   2. 两端必须量在**面板内容区**坐标系（`cardSpace`）里，不能用 `.global`：后者是窗口内
-///      坐标，窗口换页时居中缩放（800 ⇄ 460），同一段矩形在两种宽度下差 170pt，
-///      反向转场会从错的位置起飞。
-///   3. 量布局矩形必须挂在变换**外面**（`.background` 在 `.scaleEffect` 之后），
-///      挂在里面量到的是缩放/位移后的矩形，反过来改写缩放比会形成反馈。
-private struct CardMorphIn: ViewModifier {
-    let source: CGRect?
-    var space: String = ExpandedPanelView.cardSpace
-
-    /// 卡片的布局矩形：不做转场时它会待的地方。
-    @State private var layout: CGRect = .zero
-    @State private var progress: CGFloat = 0
-    @State private var started = false
-    /// 起跳闸门令牌：布局每变一次就换号，旧的那次起跳作废。
-    @State private var gate = 0
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-
-    func body(content: Content) -> some View {
-        // 变换放在**内层**：`scaleEffect`/`offset` 只作用在 ZStack 的孩子身上，外层矩形
-        // 不受影响。串在一起的话量到的是缩放后的矩形，缓存下来就是下一段转场的错误起点。
-        ZStack(alignment: .topLeading) {
-            content
-                .scaleEffect(x: scaleX, y: scaleY, anchor: .topLeading)
-                .offset(x: offsetX, y: offsetY)
-        }
-        .background {
-            GeometryReader { geometry in
-                let rect = geometry.frame(in: .named(space))
-                Color.clear
-                    .onAppear { update(rect) }
-                    .onChange(of: rect) { _, newValue in update(newValue) }
-            }
-        }
-        // 源矩形出现之前按终态画会闪一帧，先藏着。通常同一帧就量好了。
-        .opacity(source != nil && layout.width <= 1 ? 0 : 1)
-        .onChange(of: source) { _, newValue in
-            guard newValue == nil else { return }
-            // 两段转场之间复位，下一次才开始重新起跳。
-            started = false
-            progress = 0
-        }
-    }
-
-    private var scaleX: CGFloat { scale(from: source?.width, to: layout.width) }
-    private var scaleY: CGFloat { scale(from: source?.height, to: layout.height) }
-
-    /// 起止尺寸之比按**同一条轴**换算：宽度比给 x、高度比给 y，不能混用（混用会把卡片画高）。
-    private func scale(from start: CGFloat?, to end: CGFloat) -> CGFloat {
-        guard let start, start > 0, end > 1 else { return 1 }
-        let ratio = start / end
-        return ratio + (1 - ratio) * progress
-    }
-
-    private var offsetX: CGFloat { offset(from: source?.minX, to: layout.minX) }
-    private var offsetY: CGFloat { offset(from: source?.minY, to: layout.minY) }
-
-    /// `progress == 0` 时把它顶到源矩形原点，`1` 时归零（卡片回到自己的布局位置）。
-    private func offset(from start: CGFloat?, to end: CGFloat) -> CGFloat {
-        guard let start else { return 0 }
-        return (start - end) * (1 - progress)
-    }
-
-    private func update(_ rect: CGRect) {
-        guard rect.width > 1, rect.height > 1, rect != layout else { return }
-        layout = rect
-        guard source != nil, !systemReduceMotion else {
-            progress = 1
-            return
-        }
-        guard !started else { return }
-        // 换页那一两帧布局还在动（窗口比内容矮，整页先被顶上去 47pt 再落回），
-        // 这时量到的原点不是终点。等本轮 runloop 里布局不再变再起跳：
-        // 偏移是拿**实时** `layout` 抵消的，等多久卡片都稳稳贴在源矩形上。
-        gate += 1
-        let token = gate
-        DispatchQueue.main.async {
-            guard token == gate, !started, source != nil else { return }
-            started = true
-            progress = 0
-            withAnimation(IslandMotion.panelSwitch.animation) { progress = 1 }
-        }
-    }
 }
 
 struct ExpandedPanelDebugGeometryKey: PreferenceKey {
@@ -885,41 +911,9 @@ struct PanelWidgetGrid: Layout {
     }
 }
 
-/// 媒体卡片在「概览网格」与「详情页」两端的矩形，以及本次换页的形变起点。
-///
-/// 为什么要有这个共享对象：换页的入口有两个（面板内部的 `select`、外壳
-/// `NotchContentView` 直接改绑定）。两端矩形的测量结果住在面板里，而外壳改绑定的时候
-/// 面板还没机会插入一句「记下源矩形」。把状态提到外面后，外壳可以先 `beginTransition`
-/// 再改 `selectedWidget`——同一个 runloop 内 SwiftUI 合并成一次求值，新页面首帧就带着
-/// 正确的 source。晚一拍再补的话首帧已经画成终态，整段动画都不会出现。
+/// 点击与键盘请求共用入口，窗口和内容共用同一帧的尺寸与进度。
 @MainActor
 final class PanelCardMorphStore: ObservableObject {
-    struct Morph: Equatable {
-        let source: CGRect
-        let toDetail: Bool
-    }
-
-    /// key 用 `isDetail` 区分：false 是概览网格里的卡片，true 是详情页里的卡片。
-    @Published var frames: [Bool: CGRect] = [:]
-    @Published var morph: Morph?
-
-    /// 换页前调用。`toDetail` 为 nil 表示这次不是媒体卡片的进出（例如切到日历）。
-    func beginTransition(toDetail: Bool?) {
-        switch toDetail {
-        case .some(true):
-            morph = frames[false].map { Morph(source: $0, toDetail: true) }
-        case .some(false):
-            morph = frames[true].map { Morph(source: $0, toDetail: false) }
-        case .none:
-            morph = nil
-        }
-        // 弹簧收敛后清掉，避免之后的布局变化把卡片重新拉回源矩形。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.morph = nil }
-    }
-
-    /// 该端卡片这次是否要做入场形变。
-    func source(forDetail isDetail: Bool) -> CGRect? {
-        guard let morph, morph.toDetail == isDetail else { return nil }
-        return morph.source
-    }
+    @Published var transition: MediaPageTransition?
+    let selectionRequests = PassthroughSubject<NotchContentView.WidgetType?, Never>()
 }

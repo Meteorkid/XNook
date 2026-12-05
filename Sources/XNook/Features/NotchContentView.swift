@@ -126,6 +126,10 @@ struct NotchContentView: View {
     @AppStorage("hoverToExpandPanel") private var hoverToExpandPanel = SettingsDefaults.bool(for: "hoverToExpandPanel")
     @AppStorage("reduceMotion") private var reduceMotion = SettingsDefaults.bool(for: "reduceMotion")
     private var shouldReduceMotion: Bool { reduceMotion || systemReduceMotion }
+
+    private var panelShapeAnimation: Animation? {
+        shouldReduceMotion ? nil : IslandMotion.panelSwitch.animation
+    }
     @AppStorage("showTickerLine") private var showTickerLine = SettingsDefaults.bool(for: "showTickerLine", fallback: true)
     @AppStorage("showLyrics") private var showLyrics = SettingsDefaults.bool(for: "showLyrics")
     @AppStorage("showLiveCaptions") private var showLiveCaptions = SettingsDefaults.bool(for: "showLiveCaptions")
@@ -264,11 +268,13 @@ struct NotchContentView: View {
 
     private var isExpanded: Bool { state == .expanded }
 
-    private var effectivePanelWidth: CGFloat {
+    private var effectivePanelWidth: CGFloat { panelWidth(for: selectedWidget) }
+
+    private func panelWidth(for widget: WidgetType?) -> CGFloat {
         let widgetCount = ExpandedPanelLayout.overviewWidgetCount(primaryWidgetCount: enabledWidgets.count,
             configuration: enabledWidgetsOverride == nil ? panelLayoutStore.configuration : nil)
         return ExpandedPanelLayout.width(preferred: panelWidth, available: availablePanelSize.width,
-            automaticallyFit: panelAutoSize, widgetCount: widgetCount, selectedWidget: selectedWidget)
+            automaticallyFit: panelAutoSize, widgetCount: widgetCount, selectedWidget: widget)
     }
 
     private var expandedWidth: CGFloat {
@@ -317,11 +323,19 @@ struct NotchContentView: View {
         isExpanded ? expandedWidth : pillWidth
     }
 
-    private var shapeHeight: CGFloat {
-        isExpanded ? expandedHeight : collapsedTotalHeight
+    private var displayedShapeWidth: CGFloat {
+        if isExpanded, let transition = cardMorph.transition { return transition.displayedSize.width }
+        return shapeWidth
     }
 
-    /// 收起宽度：开启歌词或实时字幕时使用带歌词的宽度，否则使用默认宽度
+    // 收展时正文始终按面板宽度准备；只有媒体换页才跟随外壳的插值宽度。
+    private var panelDisplayWidth: CGFloat { isExpanded ? displayedShapeWidth : effectivePanelWidth }
+
+    private var shapeHeight: CGFloat {
+        if isExpanded, let transition = cardMorph.transition { return transition.displayedSize.height }
+        return isExpanded ? expandedHeight : collapsedTotalHeight
+    }
+
     private var pillWidth: CGFloat {
         needsWideTicker
             ? IslandSizeCalculator.collapsedPillWidthWithLyrics
@@ -421,19 +435,12 @@ struct NotchContentView: View {
                 x: jellyTrigger ? (jellySettled ? jellyScale.xSettle : jellyScale.xPop) : 1.0,
                 y: jellyTrigger ? (jellySettled ? jellyScale.ySettle : jellyScale.yPop) : 1.0
             )
-            .frame(width: shapeWidth, height: shapeHeight)
-            // 换页时**内容的布局宽度**是硬切的（见 `select` 的注释），但背景形状这一层
-            // 仍按换页弹簧收窄/放宽——用户看到的"面板在变形"就是这一层。
-            // 内容宽度必须一帧到位，否则新页面的测量会被 `matches` 拒到动画结束；
-            // 形状晚 0.28s 收敛没有副作用：窗口在这段时间里保留旧宽度，
-            // 多出来的部分是透明的（`panelResizeHold`）。
-            .animation(shouldReduceMotion ? nil : IslandMotion.panelSwitch.animation, value: selectedWidget)
+            .frame(width: displayedShapeWidth, height: shapeHeight)
+            .animation(cardMorph.transition == nil ? panelShapeAnimation : nil, value: selectedWidget)
 
-            // 展开内容
             if isExpanded || collapseAnimating {
                 expandedContent
-                .frame(width: effectivePanelWidth,
-                       height: isExpanded ? expandedHeight : 0, alignment: .top)
+                .frame(width: panelDisplayWidth, height: isExpanded ? shapeHeight : 0, alignment: .top)
                 .clipped()
                 .expandedPanelDebugFrame(id: "expandedPanelViewport")
                 .opacity(showContent ? 1 : 0)
@@ -497,7 +504,6 @@ struct NotchContentView: View {
             .zIndex(0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .clipped()
         .contentShape(Rectangle())
         .contextMenu {
             Button(L10n.preferences) {
@@ -515,6 +521,9 @@ struct NotchContentView: View {
         islandLayout
         .onChange(of: isReadyForLinkedPreview, initial: true) { _, _ in
             updateLinkedPreviewReadiness()
+        }
+        .onChange(of: showContent) { _, visible in
+            if !visible, cardMorph.transition != nil { cardMorph.transition = nil }
         }
         .onChange(of: expandedHeight) { oldHeight, newHeight in
             guard isExpanded else { return }
@@ -986,6 +995,10 @@ struct NotchContentView: View {
     private var panelWindowSize: (width: CGFloat, height: CGFloat) {
         var width = effectivePanelWidth
         var height = naturalExpandedHeight
+        if let transition = cardMorph.transition {
+            width = max(width, transition.windowSize.width)
+            height = max(height, transition.windowSize.height)
+        }
         if let hold = panelResizeHold {
             width = max(width, hold.width)
             height = max(height, hold.height)
@@ -1032,7 +1045,7 @@ struct NotchContentView: View {
         }
         guard isExpanded, !expandedResizeScheduled else { return }
         expandedResizeScheduled = true
-        // 宽度、偏好和实测高度可在同一轮更新，合并后使用最新值，避免窗口反馈重复布局。
+            // 宽度、偏好和实测高度可在同一轮更新，合并后使用最新值，避免窗口反馈重复布局。
         DispatchQueue.main.async {
             expandedResizeScheduled = false
             guard isExpanded else { return }
@@ -1372,21 +1385,17 @@ struct NotchContentView: View {
     }
 
     private func shouldKeepPanelOpen(_ window: NotchWindow) -> Bool {
-        notesManager.isEditing || isEditingPanelLayout || isPanelInteractionActive || isTaskLinksPresented || window.isDragging
+        notesManager.isEditing || isEditingPanelLayout || isPanelInteractionActive || isTaskLinksPresented
+            || cardMorph.transition != nil || window.isDragging
             || window.attachedSheet != nil
             || (window.childWindows?.contains(where: \.isVisible) ?? false)
             || (window.isKeyWindow && window.firstResponder is NSTextView)
             || RunLoop.current.currentMode == .eventTracking
     }
 
-    /// 换页统一入口。宽度必须直接落到终值：`ExpandedPanelMeasurement.matches` 要求
-    /// 宽度误差 < 0.5pt，宽度若跟着弹簧走，新页面的第一次测量会被丢弃，面板要等
-    /// 宽度收敛后才长高（中间那一帧内容是被裁的）。高度仍由测量走换页弹簧。
+    /// 键盘和面板按钮共用同一换页入口。
     private func select(_ widget: WidgetType?) {
-        guard widget != selectedWidget else { return }
-        // 先记形变起点、再改选中项：同一个 runloop 里合并成一次求值，新页面首帧才带得到 source。
-        cardMorph.beginTransition(toDetail: widget == .media ? true : (widget == nil ? false : nil))
-        selectedWidget = widget
+        cardMorph.selectionRequests.send(widget)
     }
 
     private func installKeyboardHandler(on window: NotchWindow) {
@@ -1484,15 +1493,15 @@ struct NotchContentView: View {
             width: effectivePanelWidth, selectedWidget: selectedWidget,
             enabledWidgets: enabledWidgets, layoutSignature: panelMeasurementSignature) else { return }
         if isExpanded && showContent && !collapseAnimating { notchWindow?.expansionTiming?.contentReady() }
-        guard accepted.differs(from: expandedMeasurement) else { return }
         if accepted.height.isFinite, accepted.height > 0 {
             lastMeasuredPanelHeight = accepted.height
         }
-        guard isExpanded, !expandPending, !collapseAnimating, !shouldReduceMotion else {
+        guard accepted.differs(from: expandedMeasurement) else { return }
+        guard isExpanded, !expandPending, !collapseAnimating, !shouldReduceMotion, cardMorph.transition == nil else {
             expandedMeasurement = accepted
             return
         }
-        withAnimation(IslandMotion.panelSwitch.animation) {
+        withAnimation(panelShapeAnimation) {
             expandedMeasurement = accepted
         }
     }
@@ -1515,6 +1524,7 @@ struct NotchContentView: View {
             calendarRecenterTrigger: $calendarRecenterTrigger,
             enabledWidgets: enabledWidgets,
             panelWidth: effectivePanelWidth,
+            panelDisplayWidth: panelDisplayWidth,
             mediaManager: mediaManager,
             calendarManager: calendarManager,
             notesManager: notesManager,
@@ -1556,7 +1566,13 @@ struct NotchContentView: View {
                     reconcileExpandedMeasurement()
                     if isExpanded { scheduleExpandedAutoHide() }
                 }
-            }
+            },
+            overviewWidth: panelWidth(for: nil),
+            mediaWidth: panelWidth(for: .media),
+            visiblePanelHeight: naturalExpandedHeight,
+            transitionAvailableHeight: availablePanelSize.height,
+            transitionManualHeight: panelBaseHeight,
+            onMediaWindowSizeChanged: { scheduleExpandedWindowResize() }
         )
         .environment(\.mediaSeekInteractionEnabled,
             expandedContentOnly || (isExpanded && showContent && isWindowVisible && !isEditingPanelLayout))

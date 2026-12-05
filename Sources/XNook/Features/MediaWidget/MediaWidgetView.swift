@@ -6,6 +6,8 @@ struct MediaWidgetView: View {
     var isDetail = false
     var onShowAll: (() -> Void)?
     var availableHeight: CGFloat? = nil
+    var reportsArtworkFrame = false
+    var hidesArtwork = false
     @State private var showsLyricsDetails = false
     @State private var seekInteraction = MediaSeekInteraction()
     @Environment(\.mediaSeekInteractionEnabled) private var seekInteractionEnabled
@@ -88,6 +90,7 @@ struct MediaWidgetView: View {
         }
         .font(.system(size: 13))
         .frame(height: 24)
+
         .expandedPanelDebugFrame(id: "mediaWidgetHeader")
     }
 
@@ -139,6 +142,15 @@ struct MediaWidgetView: View {
                     .accessibilityLabel(title.isEmpty ? L10n.noTrack : title)
             }
         }
+        .opacity(hidesArtwork ? 0 : 1)
+        .background {
+            if reportsArtworkFrame {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: MediaArtworkFrameKey.self,
+                        value: geometry.frame(in: .named(ExpandedPanelView.cardSpace)))
+                }
+            }
+        }
         .expandedPanelDebugFrame(id: "mediaWidgetArtwork")
         .expandedPanelDebugFrame(id: "gridWidgetMediaArtwork")
     }
@@ -171,6 +183,7 @@ struct MediaWidgetView: View {
                 .expandedPanelDebugFrame(id: "mediaWidgetArtist")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+
         .expandedPanelDebugFrame(id: "mediaWidgetInfo")
         .expandedPanelDebugFrame(id: "gridWidgetMediaTrack")
     }
@@ -199,6 +212,7 @@ struct MediaWidgetView: View {
         .foregroundStyle(.primary)
         .disabled(mediaManager.isWaitingForPreferredSource)
         .opacity(mediaManager.isWaitingForPreferredSource ? 0.4 : 1)
+
         .expandedPanelDebugFrame(id: "mediaWidgetControls")
         .expandedPanelDebugFrame(id: "gridWidgetMediaControls")
     }
@@ -345,34 +359,46 @@ struct MediaWidgetView: View {
         .expandedPanelDebugFrame(id: "mediaWidgetEmptyState")
     }
 
-    @ViewBuilder
     private var artworkView: some View {
-        if let artwork = mediaManager.currentArtwork {
-            Image(nsImage: artwork)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 100, height: 100)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .id(mediaManager.artworkVersion)
-        } else if let icon = mediaManager.sourceIcon {
-            // 播放器不提供封面时用来源应用图标占位：比一块灰底更像个"正在播放"的东西，
-            // 也顺带告诉用户声音是从哪个应用出来的。
-            Image(nsImage: icon)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 100, height: 100)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .id(mediaManager.artworkVersion)
-        } else {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color.primary.opacity(0.06))
-                .frame(width: 100, height: 100)
-                .overlay(
-                    Image(systemName: "music.note")
-                        .font(.system(size: 28))
-                        .foregroundStyle(Color.primary.opacity(0.45))
-                )
+        MediaArtworkThumbnail(
+            artwork: mediaManager.currentArtwork,
+            sourceIcon: mediaManager.sourceIcon,
+            artworkVersion: mediaManager.artworkVersion
+        )
+    }
+}
+
+/// 100pt 封面/来源图标占位。媒体卡和换页英雄层共用同一份绘制，避免转场中封面
+/// 从圆形裁切、阴影或占位样式上出现第二种版本。
+struct MediaArtworkThumbnail: View {
+    let artwork: NSImage?
+    let sourceIcon: NSImage?
+    let artworkVersion: Int
+
+    var body: some View {
+        Group {
+            if let artwork {
+                Image(nsImage: artwork)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .id(artworkVersion)
+            } else if let sourceIcon {
+                Image(nsImage: sourceIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .id(artworkVersion)
+            } else {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(
+                        Image(systemName: "music.note")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Color.primary.opacity(0.45))
+                    )
+            }
         }
+        .frame(width: 100, height: 100)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 

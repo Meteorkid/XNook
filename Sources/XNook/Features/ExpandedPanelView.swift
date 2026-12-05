@@ -247,24 +247,22 @@ struct ExpandedPanelView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            if headerTopInset > 0 {
-                Color.clear
-                    .frame(height: headerTopInset)
-                    .allowsHitTesting(false)
-            }
+            Color.clear
+                .frame(height: headerTopInset)
+                .allowsHitTesting(false)
             GeometryReader { geometry in
+                let splitsAtNotch = deadZone.isPresent && headerTopInset == 0
+                let sideWidth = splitsAtNotch
+                    ? max(0, (geometry.size.width - ExpandedPanelLayout.outerPadding * 2 - deadZone.width) / 2)
+                    : nil
                 HStack(spacing: 0) {
-                    if deadZone.isPresent && headerTopInset == 0 {
-                        let sideWidth = max(0, (geometry.size.width - ExpandedPanelLayout.outerPadding * 2 - deadZone.width) / 2)
-                        navigation.frame(width: sideWidth, alignment: .leading)
+                    navigation.frame(width: sideWidth, alignment: .leading)
+                    if splitsAtNotch {
                         NotchDeadZoneSpacer(zone: deadZone)
-                        toolbarActions.frame(width: sideWidth, alignment: .trailing)
                     } else {
-                        HStack(spacing: IslandTokens.Spacing.compact) {
-                            navigation
-                            toolbarActions
-                        }
+                        Spacer(minLength: 0).frame(width: IslandTokens.Spacing.compact)
                     }
+                    toolbarActions.frame(width: sideWidth, alignment: .trailing)
                 }
                 .padding(.horizontal, ExpandedPanelLayout.outerPadding)
                 .frame(height: IslandTokens.Layout.headerHeight)
@@ -300,24 +298,47 @@ struct ExpandedPanelView: View {
     /// 顶部宽度直接取面板显示宽度，左右两边与背景边缘同步收缩。
     private var headerDisplayWidth: CGFloat { panelDisplayWidth }
 
+    private let navigationControlWidth: CGFloat = 28
+
     private var navigation: some View {
-        ViewThatFits(in: .horizontal) {
-            navigationButtons(showsTitles: true)
-                .fixedSize(horizontal: true, vertical: false)
-            if selectedWidget != nil {
-                HStack(spacing: IslandTokens.Spacing.tight) {
-                    overviewNavigationButton(showsTitle: true)
-                    navigationMenu
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                overviewNavigationButton(showsTitle: true)
-                overviewNavigationButton(showsTitle: false)
+        GeometryReader { geometry in
+            let minimumRowWidth = navigationControlWidth * 2 + IslandTokens.Spacing.tight
+            let hasWidgets = !navigationWidgets.isEmpty
+            let hasRoomForMenu = geometry.size.width >= minimumRowWidth
+            if hasWidgets && !hasRoomForMenu && selectedWidget == nil {
+                navigationMenu()
             } else {
-                navigationButtons(showsTitles: false)
-                    .fixedSize(horizontal: true, vertical: false)
-                navigationMenu
+                HStack(spacing: 0) {
+                    // 返回入口有自己的按钮身份，次要导航换排时不重建标题。
+                    overviewNavigationButton.layoutPriority(1)
+                    if hasWidgets && hasRoomForMenu {
+                        ViewThatFits(in: .horizontal) {
+                            navigationButtons(showsTitles: true)
+                                .padding(.leading, IslandTokens.Spacing.tight)
+                                .fixedSize(horizontal: true, vertical: false)
+                            // 媒体转场开始收窄时就使用页名，避免在最终落位时才补上文字。
+                            if let currentWidget = mediaTransition == nil ? selectedWidget : .media {
+                                navigationMenu(currentWidget: currentWidget)
+                                    .padding(.leading, IslandTokens.Spacing.tight)
+                                Text(currentWidget.localizedName)
+                                    .font(.system(size: IslandTokens.Font.body, weight: .medium))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .expandedPanelDebugFrame(id: "expandedPanelCompactPage-\(currentWidget.rawValue)")
+                                    .padding(.leading, IslandTokens.Spacing.tight)
+                            }
+                            navigationButtons(showsTitles: false)
+                                .padding(.leading, IslandTokens.Spacing.tight)
+                                .fixedSize(horizontal: true, vertical: false)
+                            navigationMenu().padding(.leading, IslandTokens.Spacing.tight)
+                            Color.clear.frame(width: 0, height: navigationControlWidth)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
             }
         }
+        .frame(height: navigationControlWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("expandedPanelNavigation")
@@ -328,20 +349,19 @@ struct ExpandedPanelView: View {
 
     private func navigationButtons(showsTitles: Bool) -> some View {
         HStack(spacing: IslandTokens.Spacing.tight) {
-            overviewNavigationButton(showsTitle: showsTitles)
             ForEach(navigationWidgets, id: \.self) { widget in
                 navigationButton(title: widget.localizedName, icon: widget.icon, widget: widget, showsTitle: showsTitles)
             }
         }
     }
 
-    private func overviewNavigationButton(showsTitle: Bool) -> some View {
+    private var overviewNavigationButton: some View {
         navigationButton(title: L10n.panelOverview, icon: selectedWidget == nil ? "square.grid.2x2" : "chevron.left",
-            widget: nil, showsTitle: showsTitle)
+            widget: nil, showsTitle: true)
             .expandedPanelDebugFrame(id: "expandedPanelOverview")
     }
 
-    private var navigationMenu: some View {
+    private func navigationMenu(currentWidget: Widget? = nil) -> some View {
         Menu {
             Picker(L10n.panelNavigation, selection: selectionBinding) {
                 Label(L10n.panelOverview, systemImage: "square.grid.2x2").tag(nil as Widget?)
@@ -350,19 +370,28 @@ struct ExpandedPanelView: View {
                 }
             }
         } label: {
-            HStack(spacing: IslandTokens.Spacing.inline) {
-                Image(systemName: selectedWidget?.icon ?? "square.grid.2x2")
-                Image(systemName: "chevron.down")
-                    .font(.system(size: IslandTokens.Font.micro, weight: .semibold))
+            Group {
+                if let currentWidget {
+                    Text(currentWidget.localizedName).lineLimit(1)
+                } else {
+                    HStack(spacing: IslandTokens.Spacing.inline) {
+                        Image(systemName: selectedWidget?.icon ?? "square.grid.2x2")
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: IslandTokens.Font.micro, weight: .semibold))
+                    }
+                }
             }
             .font(.system(size: IslandTokens.Font.body, weight: .medium))
-            .frame(width: 36, height: 28)
+            .frame(width: currentWidget == nil ? navigationControlWidth : nil, height: navigationControlWidth)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L10n.panelNavigation)
         .accessibilityLabel(L10n.panelNavigation)
+        .accessibilityValue((currentWidget ?? selectedWidget)?.localizedName ?? L10n.panelOverview)
+        .expandedPanelDebugFrame(id: currentWidget.map { "expandedPanelNamedNavigation-\($0.rawValue)" }
+            ?? "expandedPanelNavigationMenu")
     }
 
     /// 隐藏的工具仍可从任务记录打开；进入详情后临时保留其导航入口。
@@ -381,26 +410,45 @@ struct ExpandedPanelView: View {
             selectionOpacity = isSelected ? 1 : 0
         }
         return Button { select(widget) } label: {
-            HStack(spacing: IslandTokens.Spacing.inline) {
-                Image(systemName: icon)
-                if showsTitle { Text(title) }
+            Group {
+                if widget == nil {
+                    ViewThatFits(in: .horizontal) {
+                        navigationLabel(title: title, icon: icon, showsTitle: true, isOverview: true)
+                        navigationLabel(title: title, icon: icon, showsTitle: false, isOverview: true)
+                    }
+                } else {
+                    navigationLabel(title: title, icon: icon, showsTitle: showsTitle, isOverview: false)
+                }
             }
-            .font(.system(size: IslandTokens.Font.body, weight: .medium))
-            .padding(.horizontal, showsTitle ? 8 : 0)
-            .frame(minWidth: 28, minHeight: 28)
             .background {
                 RoundedRectangle(cornerRadius: IslandTokens.Radius.control)
                     .fill(IslandStyle.insetFill(for: colorScheme))
                     .opacity(selectionOpacity)
             }
             .clipShape(RoundedRectangle(cornerRadius: IslandTokens.Radius.control))
-            .fixedSize()
         }
         .buttonStyle(.plain)
         .help(widget == nil && selectedWidget != nil ? L10n.panelBack : title)
         .accessibilityLabel(widget == nil && selectedWidget != nil ? L10n.panelBack : title)
         .accessibilityIdentifier(widget == nil ? "expandedPanelOverview" : "expandedPanelNav-\(widget!.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private func navigationLabel(title: String, icon: String, showsTitle: Bool, isOverview: Bool) -> some View {
+        let overviewPadding: CGFloat = panelDisplayWidth < 240 ? 1 : 4
+        let titlePadding = isOverview ? overviewPadding : 8
+        return HStack(spacing: IslandTokens.Spacing.inline) {
+            Image(systemName: icon)
+                .frame(width: isOverview ? 14 : nil)
+            if showsTitle {
+                Text(title).lineLimit(1)
+                    .expandedPanelDebugFrame(id: isOverview ? "expandedPanelOverviewTitle" : "expandedPanelNavTitle-\(icon)")
+            }
+        }
+        .font(.system(size: IslandTokens.Font.body, weight: .medium))
+        .padding(.horizontal, showsTitle ? titlePadding : 0)
+        .frame(minWidth: navigationControlWidth, minHeight: navigationControlWidth)
+        .fixedSize()
     }
 
     private var focusContent: some View {

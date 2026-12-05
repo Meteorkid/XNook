@@ -104,6 +104,10 @@ final class MediaPageTransitionNativeTests: XCTestCase {
 
     func testMediaDetailKeepsReturnButtonInCompactNotchHeader() async throws {
         try requireNativeRendering()
+        try await inBothLanguages { _ in try await assertCompactNotchHeader() }
+    }
+
+    private func assertCompactNotchHeader() async throws {
         let deadZone = NotchDeadZone(width: 200, height: 32)
         // 460pt 面板的刘海左侧只剩 122pt，四个图标标签也放不下。
         let preview = try MediaPageTransitionPreview(reduceMotion: true, mediaWidth: 460, deadZone: deadZone)
@@ -121,15 +125,90 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         let notch = CGRect(x: header.midX - deadZone.width / 2, y: header.minY,
                            width: deadZone.width, height: deadZone.height)
         let back = try XCTUnwrap(preview.frames["expandedPanelOverview"], "紧凑导航须保留独立返回入口")
+        let mediaTitle = try XCTUnwrap(preview.frames["expandedPanelNamedNavigation-media"]
+            ?? preview.frames["expandedPanelCompactPage-media"], "紧凑导航须显示媒体页名称")
         let settings = try XCTUnwrap(preview.frames["expandedPanelSettings"])
         let close = try XCTUnwrap(preview.frames["expandedPanelClose"])
         XCTAssertLessThan(back.midX, header.midX)
-        XCTAssertLessThanOrEqual(back.maxX, settings.minX)
+        XCTAssertLessThanOrEqual(back.maxX, mediaTitle.minX)
         XCTAssertGreaterThanOrEqual(back.height, 28)
-        for button in [back, settings, close] {
+        for button in [back, mediaTitle, settings, close] {
             XCTAssertTrue(header.insetBy(dx: -1, dy: -1).contains(button))
             XCTAssertFalse(button.intersects(notch))
         }
+    }
+
+    func testOverviewTitleSurvivesBothDirectionsThroughNotchWidth() async throws {
+        try requireNativeRendering()
+        try await inBothLanguages { _ in try await assertStableNavigationDuringResize() }
+    }
+
+    private func inBothLanguages(_ check: (String) async throws -> Void) async throws {
+        let originalLanguage = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(originalLanguage, forName: UserDefaults.argumentDomain) }
+        for language in ["zh", "en"] {
+            var arguments = originalLanguage
+            arguments["appLanguage"] = language
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            try await check(language)
+        }
+    }
+
+    private func assertStableNavigationDuringResize() async throws {
+        let preview = try MediaPageTransitionPreview(reduceMotion: true,
+            deadZone: NotchDeadZone(width: 224, height: 32))
+        defer { preview.close() }
+
+        try await preview.waitFor("概览完成布局") { preview.frames["mediaWidgetHeader"] != nil }
+        let originalTitle = try XCTUnwrap(preview.frames["expandedPanelOverviewTitle"])
+        let originalHeader = try XCTUnwrap(preview.frames["expandedPanelHeader"])
+        let originalTitleOffset = originalTitle.minX - originalHeader.minX
+
+        let widths: [CGFloat] = [800, 640, 520, 472, 460]
+        for toDetail in [true, false] {
+            // 重放外壳宽度，像真实转场一样先保留源页，避免主线程繁忙时跳过中间帧。
+            preview.model.selected = toDetail ? nil : .media
+            try await preview.waitFor("源页完成布局") {
+                (preview.frames["mediaWidgetProgress"] != nil) == !toDetail
+            }
+            var previousTabs: Set<String>?
+            for width in toDetail ? widths : Array(widths.reversed()) {
+                preview.model.displayWidth = width
+                try await preview.waitFor("顶栏宽度更新到 \(width)") {
+                    abs((preview.frames["expandedPanelHeader"]?.width ?? 0) - width) < 1
+                }
+                let currentTitle = try XCTUnwrap(preview.frames["expandedPanelOverviewTitle"], "过渡中须保留概览文字")
+                let header = try XCTUnwrap(preview.frames["expandedPanelHeader"])
+                XCTAssertEqual(currentTitle.minX - header.minX, originalTitleOffset, accuracy: 1,
+                    "切换箭头和网格图标时不得挤动概览文字")
+                let tabs = Set(preview.frames.keys.filter { $0.hasPrefix("expandedPanelNavTitle-") })
+                if let previousTabs {
+                    XCTAssertTrue(toDetail ? tabs.isSubset(of: previousTabs) : previousTabs.isSubset(of: tabs),
+                        "次要标题随空间单向折叠或恢复")
+                }
+                previousTabs = tabs
+            }
+        }
+    }
+
+    func testCompactMediaHeaderKeepsNavigationMenuWhenItFits() async throws {
+        try requireNativeRendering()
+        try await inBothLanguages { language in
+            try await assertCompactMediaHeaderMenuAndTitle(width: language == "zh" ? 220 : 260)
+        }
+    }
+
+    private func assertCompactMediaHeaderMenuAndTitle(width: CGFloat) async throws {
+        let preview = try MediaPageTransitionPreview(reduceMotion: true, mediaWidth: width)
+        defer { preview.close() }
+
+        preview.model.selected = .media
+        try await preview.waitFor("紧凑媒体导航完成布局") { preview.frames["mediaWidgetProgress"] != nil }
+        let title = try XCTUnwrap(preview.frames["expandedPanelOverviewTitle"])
+        let menu = try XCTUnwrap(preview.frames["expandedPanelNamedNavigation-media"], "折叠菜单须显示当前页名称")
+        let settings = try XCTUnwrap(preview.frames["expandedPanelSettings"])
+        XCTAssertLessThan(title.maxX, menu.minX)
+        XCTAssertLessThan(menu.maxX, settings.minX)
     }
 
     func testMediaWithoutArtworkStillCompletesNavigation() async throws {
@@ -175,6 +254,7 @@ final class MediaPageTransitionNativeTests: XCTestCase {
 @Observable @MainActor
 private final class MediaPageTransitionPreviewModel {
     var selected: NotchContentView.WidgetType?
+    var displayWidth: CGFloat?
 }
 
 @MainActor
@@ -299,7 +379,7 @@ private struct MediaPageTransitionPreviewSurface: View {
         let overviewWidth = MediaPageTransitionPreview.overviewWidth
         let height = MediaPageTransitionPreview.height
         let width = model.selected == .media ? mediaWidth : overviewWidth
-        let visualWidth = store.transition?.displayedSize.width ?? width
+        let visualWidth = model.displayWidth ?? store.transition?.displayedSize.width ?? width
 
         ExpandedPanelView(selectedWidget: $model.selected, cardMorph: store, calendarRecenterTrigger: .constant(0),
             enabledWidgets: [.media, .calendar, .tray], panelWidth: width, panelDisplayWidth: visualWidth,

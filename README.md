@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/macOS-1.6.0%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.0 Latest"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.1"><img src="https://img.shields.io/badge/macOS-1.6.1%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.1 Latest"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20Pre--release-0ea5e9?logo=windows&logoColor=white" alt="Windows 0.5.1 Pre-release"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%201809%2B-4b5563" alt="Platform requirements">
   <img src="https://img.shields.io/badge/license-source--available%20%C2%B7%20non--commercial-7c3aed" alt="Source-available, non-commercial">
@@ -55,7 +55,7 @@ The project has two native clients rather than one port. macOS is built with Swi
 
 | Platform | Version | Installer | Size | Status | Requirements |
 |---|---|---|---|---|---|
-| macOS | 1.6.0 | [XNook-1.6.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.0/XNook-1.6.0.dmg) | 6.3 MiB | Latest | macOS 14.0 or later |
+| macOS | 1.6.1 | [XNook-1.6.1.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.1/XNook-1.6.1.dmg) | 6.3 MiB | Latest | macOS 14.0 or later |
 | Windows | 0.5.1 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) | 4.2 MiB | Pre-release | Windows 10 1809+ x64, WebView2 |
 
 The Windows 0.5.1 installer is signed with a local self-signed certificate, not a commercial code-signing certificate. Windows SmartScreen may show an “Unknown publisher” warning. Verify the SHA-256 before running it.
@@ -64,7 +64,7 @@ The Windows 0.5.1 installer is signed with a local self-signed certificate, not 
 <summary>Verify downloads</summary>
 
 ```text
-4704e0663a97d6ce912eaf4e8a33bd19e939a5888f414e2190174bd75540ef2a  XNook-1.6.0.dmg
+135192af93e68665d4df880a101b9770085423e35a71b61e41da21bf1b51990c  XNook-1.6.1.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
@@ -155,7 +155,7 @@ Both clients use the same server-backed license model: a new device can start a 
 
 ### macOS
 
-1. Download `XNook-1.6.0.dmg` and open it.
+1. Download `XNook-1.6.1.dmg` and open it.
 2. Drag `X Nook.app` into `/Applications`.
 3. Launch it from Applications. Grant Calendar, Automation, Screen Recording or Speech Recognition only when the corresponding feature asks for them.
 4. If macOS blocks the first launch, open **System Settings → Privacy & Security** and use **Open Anyway** for `X Nook.app`.
@@ -261,7 +261,7 @@ Both clients keep platform-specific state. They do not share a database or silen
 
 ## Release naming
 
-- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.0**, tag `v1.6.0`.
+- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.1**, tag `v1.6.1`.
 - Windows: title `XNook Windows <version>`, tag `windows-v<version>` — currently **XNook Windows 0.5.1**, tag `windows-v0.5.1`.
 
 Platform and version are explicit in every current release title; historical macOS releases are normalized to the same `XNook macOS <version>` pattern. The tag scheme stays stable because download URLs and update checks point at it.

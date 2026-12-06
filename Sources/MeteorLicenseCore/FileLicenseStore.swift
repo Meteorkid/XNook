@@ -22,13 +22,9 @@ public struct FileLicenseStore: LicenseCredentialStore {
     public var fileURL: URL { url }
 
     public func load() throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             return try Data(contentsOf: url)
-        } catch {
-            // 文件读不出来（权限损坏、被替换成目录等）按「没有凭据」处理，
-            // 让上层走联网校验，而不是把应用锁在错误页。
-            NSLog("[license] file store read failed at %@: %@", url.path, String(describing: error))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return nil
         }
     }

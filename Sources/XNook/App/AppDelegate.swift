@@ -62,7 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastInboundMotionUptime: TimeInterval = -.infinity
     private var hasExplicitIslandVisibilityRequest = false
     private var ownsSharedData = false
-    private var licenseLockIsPresented = false
     private(set) var licenseRetainedNotesManager: NotesManager?
     /// 统一的 isSwitchingApps 清除 WorkItem，确保只有一个活跃的清除计时器
     private var clearSwitchingAppsWorkItem: DispatchWorkItem?
@@ -117,10 +116,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 因此推迟到本轮启动完成之后，让菜单栏与主窗口先立起来。
         Task { @MainActor [weak self] in
             guard let self else { return }
-            LicenseManager.shared.onAccessChange = { [weak self] allowed in self?.applyLicenseAccess(allowed) }
-            self.applyLicenseAccess(LicenseManager.shared.state.allowsAccess)
-            LicenseManager.shared.refresh()
-            LicenseManager.shared.startMonitoring()
+            let license = LicenseManager.shared
+            license.onAccessChange = { [weak self] allowed in self?.applyLicenseAccess(allowed) }
+            self.applyLicenseAccess(license.state.allowsAccess)
+            license.startMonitoring {
+                if license.shouldPresentInitialActivationWindow {
+                    LicenseExpiryWindowController.shared.show()
+                }
+            }
         }
 
         // 监听跨进程通知：对方应用请求本应用隐藏
@@ -179,14 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchWindow?.close()
             notchWindow = nil
             NSCursor.arrow.set()
-            if !licenseLockIsPresented {
-                licenseLockIsPresented = true
-                LicenseExpiryWindowController.shared.show()
-            }
             return
         }
         guard notchWindow == nil else { return }
-        licenseLockIsPresented = false
         LicenseExpiryWindowController.shared.close()
         activityCoordinator.setEnabled(UserDefaults.standard.bool(forKey: "activityNotificationsEnabled"))
         synchronizeClaudeCompletion()
@@ -273,8 +271,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                let pending = try? IslandSwitchMotion.decode(url: pendingIslandShowURL),
                pending.issuedUptime >= motion.issuedUptime { return }
         }
+        guard let window = notchWindow else {
+            pendingIslandShowURL = url
+            if ownsSharedData {
+                // 授权启动验证失败后，明确切换操作可用已有凭据再验证一次。
+                Task { @MainActor in
+                    let license = LicenseManager.shared
+                    guard case .expired = license.state else { return }
+                    await license.connect()
+                }
+            }
+            return
+        }
         hasExplicitIslandVisibilityRequest = true
-        guard let window = notchWindow else { pendingIslandShowURL = url; return }
         pendingIslandShowURL = nil
         if let motion { lastInboundMotionUptime = motion.issuedUptime }
         AppSwitcher.shared.cancelSwitch()

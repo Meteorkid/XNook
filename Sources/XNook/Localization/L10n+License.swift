@@ -33,13 +33,6 @@ extension L10n {
         )
     }
 
-    static var licenseExpiredHint: String {
-        localized(
-            zh: "请联网验证授权。如使用权已到期，可购买新授权或联系管理员续费。本地数据仍可导出。",
-            en: "Connect to verify your license. If the entitlement has expired, renew it or contact the administrator. Local data can still be exported."
-        )
-    }
-
     static var licenseSectionHowToGet: String {
         localized(zh: "如何获取激活码", en: "How to get an activation code")
     }
@@ -55,13 +48,6 @@ extension L10n {
 
     static var licenseExpiredWindowTitle: String {
         localized(zh: "X Nook 软件授权", en: "X Nook License")
-    }
-
-    static var licenseExpiredWindowSubtitle: String {
-        localized(
-            zh: "联网开始 14 天试用，或输入激活码解锁一个月、一年或永久使用权。",
-            en: "Connect to start a 14-day trial, or enter an activation code for 1 month, 1 year, or Lifetime access."
-        )
     }
 
     static var licenseQuit: String { localized(zh: "退出", en: "Quit") }

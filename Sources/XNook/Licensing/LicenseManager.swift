@@ -13,23 +13,29 @@ final class LicenseManager {
     private(set) var state: SoftwareLicenseState
     private(set) var lastError: String?
     private(set) var isWorking = false
+    private(set) var isMigratingLegacyAuthorization = false
     var onAccessChange: ((Bool) -> Void)?
 
     @ObservationIgnored private let session: SoftwareLicenseSession
     @ObservationIgnored private let clock: () -> Date
+    @ObservationIgnored private let uptime: () -> TimeInterval
     @ObservationIgnored private let workspaceNotifications: NotificationCenter
     @ObservationIgnored private var checkTimer: Timer?
     @ObservationIgnored private var deadlineTimer: Timer?
     @ObservationIgnored private var refreshTimer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var legacyMigrationTask: Task<Void, Never>?
     @ObservationIgnored private var requestTask: Task<ActivationOutcome, Never>?
     @ObservationIgnored private var requestGeneration = 0
     @ObservationIgnored private var isStopped = false
+    @ObservationIgnored private var lastConnectionAttempt: TimeInterval?
 
     init(session: SoftwareLicenseSession, clock: @escaping () -> Date = Date.init,
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.session = session
         self.clock = clock
+        self.uptime = uptime
         self.workspaceNotifications = workspaceNotifications
         self.state = session.state
         self.lastError = session.lastError
@@ -43,7 +49,7 @@ final class LicenseManager {
         // 必须在构造会话之前判定：会话的 `init` 会调用 `checkAccess()` →
         // `persist()`，第一次运行就把一份空记录写进文件，之后再也看不出
         // 「文件原本不存在」，迁移会被自己的守卫挡掉。
-        let needsLegacyMigration = (try? store.load()) == nil
+        let needsLegacyMigration = (try? store.load() == nil) == true
         let deviceID = (try? LicenseDeviceIdentity.resolve(store: deviceStore)) ?? ""
         let origin = Bundle.main.object(forInfoDictionaryKey: "SoftwareLicenseAPIBaseURL") as? String
         let api = SoftwareLicenseAPI(baseURL: URL(string: origin ?? "https://www.imagentx.top") ?? Self.purchaseURL)
@@ -96,32 +102,63 @@ final class LicenseManager {
         // 无论成败都留一个标记：迁移只值得做一次，之后永不再碰钥匙串。
         FileManager.default.createFile(atPath: marker.path, contents: Data())
 
-        Task { @MainActor [self] in
-            let migrated = await Task.detached(priority: .utility) { () -> Bool in
-                let legacy = KeychainLicenseStore(service: "com.meteorkid.xnook.software-license")
-                guard let data = try? legacy.load(timeout: 45) else {
-                    NSLog("[license] legacy keychain unreadable; migration skipped")
-                    return false
-                }
-                do {
-                    try store.save(data)
-                    NSLog("[license] migrated legacy keychain record into %@", store.fileURL.path)
-                    return true
-                } catch {
-                    NSLog("[license] legacy keychain migration failed: %@", String(describing: error))
-                    return false
-                }
-            }.value
-            guard migrated else { return }
-            session.reloadStoredRecord()
-            self.apply(session.state)
-            self.lastError = session.lastError
+        migrateLegacyRecord(into: store) {
+            let legacy = KeychainLicenseStore(service: "com.meteorkid.xnook.software-license")
+            guard let data = try? legacy.load(timeout: 45) else {
+                NSLog("[license] legacy keychain unreadable; migration skipped")
+                return nil
+            }
+            return data
+        }
+    }
+
+    func migrateLegacyRecord(into store: any LicenseCredentialStore,
+                             load: @escaping @Sendable () -> Data?) {
+        guard legacyMigrationTask == nil else { return }
+        isMigratingLegacyAuthorization = true
+        legacyMigrationTask = Task { @MainActor [weak self] in
+            let data = await Task.detached(priority: .utility, operation: load).value
+            guard let self else { return }
+            defer {
+                legacyMigrationTask = nil
+                isMigratingLegacyAuthorization = false
+            }
+            guard !Task.isCancelled, !isStopped, let data else { return }
+            do {
+                try store.save(data)
+                session.reloadStoredRecord()
+                apply(session.state)
+                lastError = session.lastError
+            } catch {
+                NSLog("[license] legacy keychain migration failed: %@", String(describing: error))
+            }
         }
     }
 
     var isLicensed: Bool {
         if case .active(let payload) = state { return payload.kind != .trial }
         return false
+    }
+
+    var isRecoveringAuthorization: Bool {
+        !state.allowsAccess && state != .unconfigured
+            && (isMigratingLegacyAuthorization || session.canRecoverAuthorizationAutomatically)
+    }
+
+    var shouldPresentInitialActivationWindow: Bool {
+        state == .needsConnection && !session.hasStoredAuthorization && !isRecoveringAuthorization
+    }
+
+    var offersDirectActivation: Bool {
+        if case .active(let payload) = state { return payload.kind == .trial }
+        return shouldPresentInitialActivationWindow
+    }
+
+    var offersDeviceRebinding: Bool {
+        // 暂时离线的设备继续在后台恢复。拒绝授权时才让用户主动展开重新绑定。
+        guard !isMigratingLegacyAuthorization else { return false }
+        if case .blocked = state { return session.hasStoredAuthorization || !isRecoveringAuthorization }
+        return state == .expired && !isRecoveringAuthorization
     }
 
     var remainingTrialDays: Int? {
@@ -131,6 +168,12 @@ final class LicenseManager {
     }
 
     var statusSummary: String {
+        if isRecoveringAuthorization {
+            if isWorking || isMigratingLegacyAuthorization {
+                return L10n.localized(zh: "正在自动核验设备授权…", en: "Verifying device authorization…")
+            }
+            return L10n.localized(zh: "等待自动核验设备授权", en: "Waiting to verify device authorization")
+        }
         switch state {
         case .active(let payload):
             if payload.kind == .trial {
@@ -145,7 +188,7 @@ final class LicenseManager {
             }
         case .unconfigured: return L10n.localized(zh: "此版本尚未配置授权公钥", en: "This build has no license public key configured")
         case .needsConnection: return L10n.localized(zh: "请联网开始 14 天试用，或输入激活码。", en: "Connect to start a 14-day trial, or enter an activation code.")
-        case .expired: return L10n.localized(zh: "授权或离线使用期限已到，请联网验证或续费", en: "License or offline access has expired. Connect to verify or renew.")
+        case .expired: return L10n.localized(zh: "当前设备授权已到期", en: "Device authorization has expired")
         case .blocked(let reason): return reason
         }
     }
@@ -157,9 +200,6 @@ final class LicenseManager {
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         let offline = formatter.string(from: payload.deadline)
-        if payload.kind == .lifetime {
-            return L10n.localized(zh: "无需续费；最迟于 \(offline) 联网核验。", en: "No renewal needed. Verify online by \(offline).")
-        }
         if let entitlementEnd = payload.entitlementExpiresAt {
             let entitlement = formatter.string(from: Date(timeIntervalSince1970: entitlementEnd))
             return L10n.localized(zh: "使用权至 \(entitlement)；离线有效至 \(offline)。", en: "Access until \(entitlement); offline access until \(offline).")
@@ -174,12 +214,12 @@ final class LicenseManager {
         lastError = session.lastError
     }
 
-    func startMonitoring() {
+    func startMonitoring(onInitialConnectionFinished: (() -> Void)? = nil) {
         guard checkTimer == nil else { return }
         isStopped = false
         refresh()
         let check = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in await self?.checkAccessAndRecoverIfNeeded() }
         }
         RunLoop.main.add(check, forMode: .common)
         checkTimer = check
@@ -196,12 +236,18 @@ final class LicenseManager {
                 await self?.connect()
             }
         }
-        Task { await connect() }
+        Task { [weak self] in
+            guard let self else { return }
+            await connect()
+            guard checkTimer === check, !isWorking else { return }
+            onInitialConnectionFinished?()
+        }
     }
 
     func stopMonitoring() {
         isStopped = true
         requestGeneration &+= 1
+        legacyMigrationTask?.cancel()
         requestTask?.cancel()
         requestTask = nil
         isWorking = false
@@ -212,8 +258,19 @@ final class LicenseManager {
         wakeObserver = nil
     }
 
+    func checkAccessAndRecoverIfNeeded() async {
+        refresh()
+        guard checkTimer != nil, isRecoveringAuthorization, !isWorking,
+              lastConnectionAttempt.map({ uptime() - $0 >= 60 }) ?? true else { return }
+        await connect()
+    }
+
     func connect() async {
-        _ = await performRequest { [session] in await session.start() }
+        _ = await performRequest { [weak self, session] in
+            guard let self else { return }
+            lastConnectionAttempt = uptime()
+            await session.start()
+        }
     }
 
     func activate(input: String) async -> ActivationOutcome {
@@ -230,8 +287,11 @@ final class LicenseManager {
         isWorking = true
         requestGeneration &+= 1
         let generation = requestGeneration
+        let migration = legacyMigrationTask
         let task = Task { @MainActor () -> ActivationOutcome in
             do {
+                // 旧设备令牌恢复后再联网，避免用空记录抢先申请试用。
+                await migration?.value
                 try Task.checkCancellation()
                 try await operation()
                 try Task.checkCancellation()

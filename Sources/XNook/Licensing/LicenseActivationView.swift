@@ -3,12 +3,12 @@ import MeteorLicenseCore
 
 /// 授权面板内容。被两个地方复用：
 /// 1. 设置窗口中的「授权」页
-/// 2. 试用到期时的独立激活窗口
+/// 2. 首次设置或用户主动打开的授权窗口
 ///
 /// 抽成独立视图而非各写一份，避免两处状态展示不一致。
 struct LicenseActivationView: View {
 
-    /// 紧凑模式：用于独立的到期激活窗口，边距更小、字号更醒目。
+    /// 独立授权窗口使用较紧凑的布局。
     var isCompact: Bool = false
 
     @State private var license = LicenseManager.shared
@@ -16,30 +16,30 @@ struct LicenseActivationView: View {
     @State private var message: String?
     @State private var isError = false
     @State private var isWorking = false
+    @State private var showsRebinding = false
     @FocusState private var inputFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: isCompact ? 16 : 20) {
             statusSection
-            inputSection
+            if license.offersDirectActivation {
+                activationForm
+            } else if license.offersDeviceRebinding {
+                DisclosureGroup(L10n.localized(zh: "重新绑定此设备", en: "Link this device again"), isExpanded: $showsRebinding) {
+                    activationForm.padding(.top, 8)
+                }
+            }
             if let message {
                 messageBanner(message)
-            } else if let error = license.lastError {
+            } else if !license.isLicensed, !license.isRecoveringAuthorization || showsRebinding,
+                      let error = license.lastError {
                 Text(error).font(.caption).foregroundStyle(.secondary)
             }
-            actionsSection
-            Text(L10n.licenseHowToGetBody).font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button(L10n.localized(zh: "联网验证 / 开始试用", en: "Verify online / Start trial")) { Task { await license.connect() } }
-                    .disabled(license.isWorking || isWorking)
-                Button(L10n.licensePurchase) { NSWorkspace.shared.open(LicenseManager.purchaseURL) }
-                Button(L10n.localized(zh: "导出本地数据", en: "Export local data")) { LicenseDataExport.run() }
-            }
-            .font(.caption)
+            licenseActions
         }
         .onAppear {
             license.refresh()
-            inputFocused = true
+            inputFocused = license.offersDirectActivation
         }
     }
 
@@ -68,11 +68,10 @@ struct LicenseActivationView: View {
                     if let expiry = license.expirySummary {
                         Text(expiry).font(.caption).foregroundStyle(.secondary)
                     }
-                    if case .expired = license.state {
-                        Text(L10n.licenseExpiredHint)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if license.isRecoveringAuthorization {
+                        Text(L10n.localized(zh: "联网后会自动重试。", en: "Verification retries automatically when online."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -125,35 +124,60 @@ struct LicenseActivationView: View {
 
     // MARK: - 输入区
 
-    @ViewBuilder
-    private var inputSection: some View {
-        // 已激活时不再展示输入框，避免用户误以为需要重复激活
-        if !license.isLicensed {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.licenseEnterCode)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.secondary)
+    private var activationForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.licenseEnterCode)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.secondary)
 
-                TextEditor(text: $input)
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(height: isCompact ? 76 : 64)
-                    .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(.quaternary.opacity(0.6), lineWidth: 0.5)
-                    )
-                    .focused($inputFocused)
-                    .disabled(isWorking)
+            TextEditor(text: $input)
+                .font(.system(size: 11, design: .monospaced))
+                .frame(height: isCompact ? 76 : 64)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(.quaternary.opacity(0.6), lineWidth: 0.5)
+                )
+                .focused($inputFocused)
+                .disabled(isWorking)
 
-                Text(L10n.licensePasteHint)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+            Text(L10n.licensePasteHint)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await performActivation() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isWorking {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.7)
+                        }
+                        Text(isWorking ? L10n.licenseActivating : L10n.licenseActivate)
+                    }
+                    .frame(minWidth: 80)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isWorking || license.isWorking || trimmedInput.isEmpty)
+
+                Button(L10n.licensePasteFromClipboard) {
+                    if let clipboard = NSPasteboard.general.string(forType: .string) {
+                        input = clipboard
+                        message = nil
+                    }
+                }
+                .buttonStyle(.bordered)
             }
+            Text(L10n.licenseHowToGetBody)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -179,38 +203,17 @@ struct LicenseActivationView: View {
 
     // MARK: - 操作区
 
-    @ViewBuilder
-    private var actionsSection: some View {
-        HStack(spacing: 10) {
-            if !license.isLicensed {
-                Button {
-                    Task { await performActivation() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isWorking {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.7)
-                        }
-                        Text(isWorking ? L10n.licenseActivating : L10n.licenseActivate)
-                    }
-                    .frame(minWidth: 80)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isWorking || license.isWorking || trimmedInput.isEmpty)
-
-                Button(L10n.licensePasteFromClipboard) {
-                    if let clipboard = NSPasteboard.general.string(forType: .string) {
-                        input = clipboard
-                        message = nil
-                    }
-                }
-                .buttonStyle(.bordered)
+    private var licenseActions: some View {
+        HStack(spacing: 12) {
+            if license.shouldPresentInitialActivationWindow {
+                Button(L10n.localized(zh: "开始试用", en: "Start trial")) { Task { await license.connect() } }
+                    .disabled(license.isWorking || isWorking)
             }
-
-            Spacer()
-
-            // 已激活用户提供解除入口——用于换机或排障
+            if license.offersDirectActivation {
+                Link(L10n.licensePurchase, destination: LicenseManager.purchaseURL)
+            } else if let accountURL = URL(string: "https://www.imagentx.top/\(L10n.effectiveLanguage)/account#software-licenses") {
+                Link(L10n.localized(zh: "管理设备与激活码", en: "Manage devices and licenses"), destination: accountURL)
+            }
             if license.isLicensed {
                 Button(L10n.licenseDeactivate) {
                     Task {
@@ -227,8 +230,11 @@ struct LicenseActivationView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(license.isWorking)
+            } else if !license.state.allowsAccess {
+                Button(L10n.localized(zh: "导出本地数据", en: "Export local data")) { LicenseDataExport.run() }
             }
         }
+        .font(.caption)
     }
 
     private var trimmedInput: String {

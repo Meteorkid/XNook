@@ -8,6 +8,12 @@ public final class SoftwareLicenseSession {
     }
     public private(set) var lastError: String?
     public var onStateChange: ((SoftwareLicenseState) -> Void)?
+    public var hasStoredAuthorization: Bool {
+        record.lease != nil || record.deviceToken != nil
+    }
+    public var canRecoverAuthorizationAutomatically: Bool {
+        verifier != nil && (storageFailed || record.deviceToken != nil)
+    }
     public var nextDeadline: Date? {
         if case .active(let payload) = state { return payload.deadline }
         return nil
@@ -105,7 +111,7 @@ public final class SoftwareLicenseSession {
         guard verifier != nil, !storageFailed else { return }
         do {
             if record.deviceToken != nil { try await refreshOnline() }
-            else if !record.serverBlocked { try await requestTrial() }
+            else if !hasStoredAuthorization, !record.serverBlocked { try await requestTrial() }
         } catch { lastError = error.localizedDescription }
     }
 
@@ -186,8 +192,10 @@ public final class SoftwareLicenseSession {
 
     private func handleCredentialFailure(_ error: Error) {
         lastError = error.localizedDescription
-        if case SoftwareLicenseError.server(let status, _, _) = error,
-           [401, 403, 404, 410].contains(status) {
+        // 网关或网络返回的通用失败没有判定设备状态，明确的授权拒绝才应落盘。
+        if case SoftwareLicenseError.server(let status, let code, _) = error,
+           [401, 403, 404, 410].contains(status),
+           ["device_revoked", "revoked", "license_revoked", "expired", "invalid_trial"].contains(code) {
             record.serverBlocked = true
             do { try persist() } catch { failStorage(error) }
         }
@@ -238,7 +246,7 @@ public final class SoftwareLicenseSession {
                 guard self.verifier != nil, !self.storageFailed, !self.isBusy else { return }
                 if self.record.deviceToken != nil {
                     try? await self.refreshOnline()
-                } else if !self.record.serverBlocked {
+                } else if !self.hasStoredAuthorization, !self.record.serverBlocked {
                     try? await self.requestTrial()
                 }
                 return

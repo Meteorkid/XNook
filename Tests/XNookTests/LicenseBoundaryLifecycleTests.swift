@@ -46,6 +46,8 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
         await request.value
         XCTAssertTrue(manager.state.allowsAccess)
         XCTAssertFalse(manager.isLicensed, "授权视图以此属性控制解绑按钮，试用不能显示")
+        XCTAssertTrue(manager.offersDirectActivation, "试用用户仍可主动升级")
+        XCTAssertFalse(manager.shouldPresentInitialActivationWindow)
         XCTAssertEqual(manager.remainingTrialDays, 14)
         XCTAssertNotNil(manager.expirySummary)
     }
@@ -71,10 +73,91 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
                 XCTAssertTrue(manager.isLicensed)
                 XCTAssertNil(manager.remainingTrialDays)
                 XCTAssertEqual(manager.statusSummary, language == "zh" ? "已激活 · \(chinese)" : "Activated · \(english)")
-                let noRenewal = language == "zh" ? "无需续费" : "No renewal"
-                XCTAssertEqual(manager.expirySummary?.contains(noRenewal), kind == "lifetime")
+                XCTAssertEqual(manager.expirySummary == nil, kind == "lifetime")
+                XCTAssertFalse(manager.shouldPresentInitialActivationWindow)
+                XCTAssertFalse(manager.offersDirectActivation)
             }
         }
+    }
+
+    func testStartupOffersInitialActivationOnlyAfterFirstTrialAttemptFails() async {
+        let fixture = LicenseLifecycleFixture()
+        let manager = fixture.makeManager()
+        defer { manager.stopMonitoring() }
+        let initialAttempt = expectation(description: "首用检查完成")
+        var shouldPresent = false
+        manager.startMonitoring {
+            shouldPresent = manager.shouldPresentInitialActivationWindow
+            initialAttempt.fulfill()
+        }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: Data("{}".utf8), status: 503)
+        await fulfillment(of: [initialAttempt], timeout: 1)
+        XCTAssertTrue(shouldPresent)
+        XCTAssertTrue(manager.offersDirectActivation)
+    }
+
+    func testExistingLicenseExpiresSilentlyAndRetriesWithExistingDeviceToken() async throws {
+        let fixture = LicenseLifecycleFixture()
+        let manager = fixture.makeManager()
+        defer { manager.stopMonitoring() }
+        let activation = Task { await manager.activate(input: "AUDIT-CODE") }
+        await fixture.transport.waitUntilRequested()
+        let receipt = try fixture.responseData()
+        await fixture.transport.complete(data: receipt)
+        _ = await activation.value
+
+        let initialAttempt = expectation(description: "已有设备启动核验完成")
+        manager.startMonitoring {
+            XCTAssertFalse(manager.shouldPresentInitialActivationWindow)
+            initialAttempt.fulfill()
+        }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: receipt)
+        await fulfillment(of: [initialAttempt], timeout: 1)
+
+        fixture.simulatedNow = Date(timeIntervalSince1970: fixture.now + 601)
+        fixture.simulatedUptime = 59
+        await manager.checkAccessAndRecoverIfNeeded()
+        XCTAssertEqual(manager.state, .expired)
+        XCTAssertFalse(manager.state.allowsAccess)
+        XCTAssertTrue(manager.isRecoveringAuthorization)
+        XCTAssertFalse(manager.shouldPresentInitialActivationWindow)
+        XCTAssertFalse(manager.offersDirectActivation)
+        XCTAssertFalse(manager.offersDeviceRebinding)
+        let attemptsBeforeRetry = await fixture.transport.requestCount()
+        XCTAssertEqual(attemptsBeforeRetry, 2)
+
+        fixture.simulatedUptime = 60
+        let firstRetry = Task { await manager.checkAccessAndRecoverIfNeeded() }
+        await fixture.transport.waitUntilRequested()
+        let retryRequest = await fixture.transport.latestRequest()
+        XCTAssertEqual(retryRequest?.url?.lastPathComponent, "refresh")
+        let retryBody = try XCTUnwrap(retryRequest?.httpBody)
+        let retryPayload = try XCTUnwrap(JSONSerialization.jsonObject(with: retryBody) as? [String: String])
+        XCTAssertEqual(retryPayload["deviceToken"], "audit-token")
+        XCTAssertNil(retryPayload["code"])
+        fixture.simulatedUptime = 61
+        await manager.checkAccessAndRecoverIfNeeded()
+        let attemptsWhileBusy = await fixture.transport.requestCount()
+        XCTAssertEqual(attemptsWhileBusy, 3)
+        await fixture.transport.complete(data: Data("{}".utf8), status: 503)
+        await firstRetry.value
+        XCTAssertFalse(manager.state.allowsAccess)
+        XCTAssertTrue(manager.isRecoveringAuthorization)
+
+        fixture.simulatedUptime = 119
+        await manager.checkAccessAndRecoverIfNeeded()
+        let attemptsDuringCooldown = await fixture.transport.requestCount()
+        XCTAssertEqual(attemptsDuringCooldown, 3)
+        fixture.simulatedUptime = 120
+        let secondRetry = Task { await manager.checkAccessAndRecoverIfNeeded() }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: try fixture.responseData(offlineDuration: 3_600))
+        await secondRetry.value
+        XCTAssertTrue(manager.isLicensed)
+        XCTAssertFalse(manager.isRecoveringAuthorization)
+        XCTAssertFalse(manager.offersDirectActivation)
     }
 
     func testWakeLocksExpiredLeaseBeforeWaitingForNetworkRefresh() async throws {
@@ -244,6 +327,7 @@ private actor LicenseLifecycleTransport: SoftwareLicenseTransport {
         await withCheckedContinuation { observer = $0 }
     }
     func requestCount() -> Int { count }
+    func latestRequest() -> URLRequest? { request }
     func complete(data: Data, status: Int = 200) {
         response?.resume(returning: (data, HTTPURLResponse(url: request!.url!, statusCode: status, httpVersion: nil, headerFields: nil)!))
         response = nil
@@ -259,18 +343,21 @@ private final class LicenseLifecycleFixture {
     let transport = LicenseLifecycleTransport()
     let notifications = NotificationCenter()
     var simulatedNow: Date?
+    var simulatedUptime: TimeInterval = 0
     func makeManager() -> LicenseManager {
         LicenseManager(session: SoftwareLicenseSession(productId: "xnook", deviceId: device, deviceName: "Audit fixture",
             publicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString(),
             api: SoftwareLicenseAPI(baseURL: URL(string: "https://license-audit.invalid")!, transport: transport), store: store),
-            clock: { [self] in simulatedNow ?? Date() }, workspaceNotifications: notifications)
+            clock: { [self] in simulatedNow ?? Date() }, uptime: { [self] in simulatedUptime },
+            workspaceNotifications: notifications)
     }
     func savedObject() throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(store.data)) as? [String: Any])
     }
-    func responseData(kind: String = "lifetime", entitlement: TimeInterval? = nil) throws -> Data {
+    func responseData(kind: String = "lifetime", entitlement: TimeInterval? = nil,
+                      offlineDuration: TimeInterval = 600) throws -> Data {
         let payload: [String: Any] = ["version": 1, "productId": "xnook", "deviceId": device,
-            "licenseId": "audit-license", "kind": kind, "issuedAt": now, "expiresAt": now + 600,
+            "licenseId": "audit-license", "kind": kind, "issuedAt": now, "expiresAt": now + offlineDuration,
             "entitlementExpiresAt": entitlement as Any? ?? NSNull()]
         func base64URL(_ data: Data) -> String {
             data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")

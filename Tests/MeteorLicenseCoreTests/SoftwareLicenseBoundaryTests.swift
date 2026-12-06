@@ -4,6 +4,15 @@ import CryptoKit
 
 @MainActor
 final class SoftwareLicenseBoundaryTests: XCTestCase {
+    func testFileStoreDistinguishesMissingCredentialFromReadFailure() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileLicenseStore(directory: directory, name: "session")
+        XCTAssertNil(try store.load())
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try store.load())
+    }
+
     func testExplicitInvalidDeviceDuringDeactivationLocksAndSurvivesColdRestart() async throws {
         for status in [401, 403, 404, 410] {
             let fixture = BoundaryFixture()
@@ -16,6 +25,62 @@ final class SoftwareLicenseBoundaryTests: XCTestCase {
             XCTAssertFalse(client.state.allowsAccess, "解绑响应 \(status) 已确认设备无效，不能继续使用缓存")
             XCTAssertFalse(fixture.makeSession().state.allowsAccess, "冷重启也必须保持明确的设备撤销")
         }
+    }
+
+    func testGenericHTTPFailureDoesNotRevokeExistingOfflineAuthorization() async throws {
+        let fixture = BoundaryFixture()
+        try fixture.respondWithLease()
+        let client = fixture.makeSession()
+        try await client.activate(code: "AUDIT-CODE")
+        for (status, body) in [(401, "{}"), (403, "{}"), (404, "{}"), (410, "{}"),
+                               (403, "{\"code\":\"invalid_origin\"}")] {
+            fixture.transport.status = status
+            fixture.transport.data = Data(body.utf8)
+            do { try await client.refreshOnline(); XCTFail("Expected refresh error") } catch {}
+            XCTAssertTrue(client.state.allowsAccess, "HTTP \(status) alone is not a revocation")
+            XCTAssertTrue(fixture.makeSession().state.allowsAccess)
+        }
+        client.checkAccess(now: Date(timeIntervalSince1970: fixture.now + 600))
+        XCTAssertEqual(client.state, .expired)
+    }
+
+    func testExistingLeaseWithoutDeviceTokenDoesNotStartANewTrial() async throws {
+        let fixture = BoundaryFixture()
+        try fixture.respondWithLease()
+        try await fixture.makeSession().activate(code: "AUDIT-CODE")
+        var saved = try fixture.savedObject()
+        saved.removeValue(forKey: "deviceToken")
+        fixture.store.data = try JSONSerialization.data(withJSONObject: saved)
+        let reopened = fixture.makeSession()
+        let requestsBeforeCheck = fixture.transport.requests.count
+        await reopened.start()
+        XCTAssertEqual(fixture.transport.requests.count, requestsBeforeCheck)
+        XCTAssertTrue(reopened.state.allowsAccess)
+        XCTAssertNil(try fixture.savedObject()["deviceToken"])
+    }
+
+    func testStorageRetryDoesNotStartTrialForAnExistingLeaseWithoutAToken() async throws {
+        let fixture = BoundaryFixture()
+        try fixture.respondWithLease()
+        try await fixture.makeSession().activate(code: "AUDIT-CODE")
+        var saved = try fixture.savedObject()
+        saved.removeValue(forKey: "deviceToken")
+        fixture.store.data = try JSONSerialization.data(withJSONObject: saved)
+        fixture.store.failRead = true
+        let reopened = fixture.makeSession()
+        XCTAssertFalse(reopened.state.allowsAccess)
+        let requestsBeforeRetry = fixture.transport.requests.count
+        fixture.store.failRead = false
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(12))
+        while !reopened.state.allowsAccess, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(reopened.state.allowsAccess)
+        // 留出一次网络调度，覆盖恢复状态通知之后才发出的误试用请求。
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.transport.requests.count, requestsBeforeRetry)
+        XCTAssertNil(try fixture.savedObject()["deviceToken"])
     }
 
     func testSuccessfulServerDeactivationWithStorageFailureLocksCurrentSession() async throws {
@@ -36,9 +101,13 @@ final class SoftwareLicenseBoundaryTests: XCTestCase {
         fixture.store.failRead = true
         let reopened = fixture.makeSession()
         XCTAssertFalse(reopened.state.allowsAccess)
+        XCTAssertFalse(reopened.hasStoredAuthorization)
+        XCTAssertTrue(reopened.canRecoverAuthorizationAutomatically)
         fixture.store.failRead = false
         await reopened.start()
         XCTAssertTrue(reopened.state.allowsAccess, "存储恢复后应能重读已有凭据并联网验证")
+        XCTAssertTrue(reopened.hasStoredAuthorization)
+        XCTAssertTrue(reopened.canRecoverAuthorizationAutomatically)
     }
 
     func testTemporaryWriteFailureCanRecoverWithoutDroppingCredential() async throws {

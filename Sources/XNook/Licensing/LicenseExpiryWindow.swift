@@ -9,7 +9,7 @@ extension Notification.Name {
     static let xnookLicenseLocked = Notification.Name("xnookLicenseLocked")
 }
 
-/// 试用到期时的独立激活窗口。
+/// 首次设置或用户手动打开的独立授权窗口。
 ///
 /// 为什么不是模态弹窗：模态弹窗会阻塞整个应用，用户在复制激活码时
 /// 无法切换窗口。这里用普通窗口，用户可以从邮件里复制后粘回来。
@@ -68,39 +68,22 @@ final class LicenseExpiryWindowController {
     }
 }
 
-/// 到期窗口内容。
+/// 独立授权窗口内容。
 private struct LicenseExpiryWindowView: View {
 
     let onQuit: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L10n.licenseExpiredWindowTitle)
-                    .font(.system(size: 17, weight: .semibold))
-                Text(L10n.licenseExpiredWindowSubtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(L10n.licenseExpiredWindowTitle)
+                .font(.system(size: 17, weight: .semibold))
 
             LicenseActivationView(isCompact: true)
 
             Divider()
 
-            HStack {
-                Button(L10n.licensePurchase) {
-                    NSWorkspace.shared.open(LicenseManager.purchaseURL)
-                }
-                .buttonStyle(.link)
-
-                Spacer()
-
-                Button(L10n.licenseQuit) {
-                    onQuit()
-                }
+            Button(L10n.licenseQuit, action: onQuit)
                 .buttonStyle(.bordered)
-            }
         }
         .padding(20)
         .frame(width: 460)

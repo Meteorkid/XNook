@@ -15,6 +15,8 @@ final class LicenseManager {
     private(set) var isWorking = false
     private(set) var isMigratingLegacyAuthorization = false
     var onAccessChange: ((Bool) -> Void)?
+    var onDeviceRebindingRequired: (() -> Void)?
+    @ObservationIgnored private var notifiedDeviceRebinding = false
 
     @ObservationIgnored private let session: SoftwareLicenseSession
     @ObservationIgnored private let clock: () -> Date
@@ -145,6 +147,10 @@ final class LicenseManager {
             && (isMigratingLegacyAuthorization || session.canRecoverAuthorizationAutomatically)
     }
 
+    var requiresDeviceRebinding: Bool {
+        !state.allowsAccess && state != .unconfigured && session.requiresDeviceRebinding
+    }
+
     var shouldPresentInitialActivationWindow: Bool {
         state == .needsConnection && !session.hasStoredAuthorization && !isRecoveringAuthorization
     }
@@ -224,7 +230,7 @@ final class LicenseManager {
         RunLoop.main.add(check, forMode: .common)
         checkTimer = check
         let renewal = Timer(timeInterval: 6 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.connect() }
+            Task { @MainActor in await self?.connectAutomatically() }
         }
         RunLoop.main.add(renewal, forMode: .common)
         refreshTimer = renewal
@@ -233,12 +239,12 @@ final class LicenseManager {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.refresh()
-                await self?.connect()
+                await self?.connectAutomatically()
             }
         }
         Task { [weak self] in
             guard let self else { return }
-            await connect()
+            await connectAutomatically()
             guard checkTimer === check, !isWorking else { return }
             onInitialConnectionFinished?()
         }
@@ -262,6 +268,11 @@ final class LicenseManager {
         refresh()
         guard checkTimer != nil, isRecoveringAuthorization, !isWorking,
               lastConnectionAttempt.map({ uptime() - $0 >= 60 }) ?? true else { return }
+        await connect()
+    }
+
+    private func connectAutomatically() async {
+        guard !requiresDeviceRebinding else { return }
         await connect()
     }
 
@@ -320,6 +331,13 @@ final class LicenseManager {
             if newState.allowsAccess {
                 NotificationCenter.default.post(name: .xnookLicenseActivated, object: nil)
             }
+        }
+        // 过期和明确拒绝可能都无访问权。明确拒绝单独提醒一次。
+        if !requiresDeviceRebinding {
+            notifiedDeviceRebinding = false
+        } else if !notifiedDeviceRebinding, let onDeviceRebindingRequired {
+            notifiedDeviceRebinding = true
+            onDeviceRebindingRequired()
         }
         scheduleDeadline()
     }

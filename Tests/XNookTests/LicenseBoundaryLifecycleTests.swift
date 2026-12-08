@@ -101,6 +101,7 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
         let fixture = LicenseLifecycleFixture()
         let manager = fixture.makeManager()
         defer { manager.stopMonitoring() }
+        manager.onDeviceRebindingRequired = { XCTFail("暂时离线不应弹出重新绑定") }
         let activation = Task { await manager.activate(input: "AUDIT-CODE") }
         await fixture.transport.waitUntilRequested()
         let receipt = try fixture.responseData()
@@ -158,6 +159,96 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
         XCTAssertTrue(manager.isLicensed)
         XCTAssertFalse(manager.isRecoveringAuthorization)
         XCTAssertFalse(manager.offersDirectActivation)
+    }
+
+    func testDefinitiveRejectionAfterExpiryShowsRebindingOnceAndRecovers() async throws {
+        let fixture = LicenseLifecycleFixture()
+        let manager = fixture.makeManager()
+        defer { manager.stopMonitoring() }
+        var activationPrompts = 0
+        manager.onDeviceRebindingRequired = { activationPrompts += 1 }
+
+        let receipt = try fixture.responseData()
+        let activation = Task { await manager.activate(input: "AUDIT-CODE") }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: receipt)
+        _ = await activation.value
+        XCTAssertTrue(manager.state.allowsAccess)
+
+        let startup = expectation(description: "旧设备首次续验完成")
+        manager.startMonitoring { startup.fulfill() }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: receipt)
+        await fulfillment(of: [startup], timeout: 1)
+
+        fixture.simulatedNow = Date(timeIntervalSince1970: fixture.now + 601)
+        fixture.simulatedUptime = 60
+        let renewal = Task { await manager.checkAccessAndRecoverIfNeeded() }
+        await fixture.transport.waitUntilRequested()
+        XCTAssertEqual(manager.state, .expired)
+        XCTAssertEqual(activationPrompts, 0)
+        await fixture.transport.complete(data: Data("{\"code\":\"device_revoked\",\"error\":\"Device rebind required\"}".utf8), status: 403)
+        await renewal.value
+
+        XCTAssertFalse(manager.state.allowsAccess)
+        XCTAssertTrue(manager.requiresDeviceRebinding)
+        XCTAssertFalse(manager.isRecoveringAuthorization)
+        XCTAssertEqual(activationPrompts, 1)
+        XCTAssertTrue(LicenseActivationView(isCompact: true, license: manager).showsDirectActivationForm)
+
+        fixture.simulatedUptime = 180
+        await manager.checkAccessAndRecoverIfNeeded()
+        XCTAssertEqual(activationPrompts, 1)
+        let attemptsAfterRejection = await fixture.transport.requestCount()
+        XCTAssertEqual(attemptsAfterRejection, 3)
+
+        let rebound = Task { await manager.activate(input: "REBIND-CODE") }
+        await fixture.transport.waitUntilRequested()
+        await fixture.transport.complete(data: try fixture.responseData(offlineDuration: 3_600, token: "rebound-token"))
+        let reboundResult = await rebound.value
+        XCTAssertEqual(reboundResult, .success)
+        XCTAssertTrue(manager.state.allowsAccess)
+        XCTAssertFalse(manager.requiresDeviceRebinding)
+        XCTAssertEqual(try fixture.savedObject()["deviceToken"] as? String, "rebound-token")
+        XCTAssertFalse(LicenseActivationView(isCompact: true, license: manager).showsDirectActivationForm)
+    }
+
+    func testStartupWithPersistedRejectionPresentsCodeWithoutRetryingOldToken() async throws {
+        let fixture = LicenseLifecycleFixture()
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture.responseData()) as? [String: Any])
+        stored["lastSeen"] = fixture.now
+        stored["serverBlocked"] = true
+        fixture.store.data = try JSONSerialization.data(withJSONObject: stored)
+        let manager = fixture.makeManager()
+        defer { manager.stopMonitoring() }
+
+        var activationPrompts = 0
+        manager.onDeviceRebindingRequired = { activationPrompts += 1 }
+        let startup = expectation(description: "已失效设备打开授权输入")
+        manager.startMonitoring { startup.fulfill() }
+        await fulfillment(of: [startup], timeout: 1)
+
+        XCTAssertFalse(manager.state.allowsAccess)
+        XCTAssertTrue(manager.requiresDeviceRebinding)
+        XCTAssertEqual(activationPrompts, 1)
+        XCTAssertTrue(LicenseActivationView(isCompact: true, license: manager).showsDirectActivationForm)
+        let attempts = await fixture.transport.requestCount()
+        XCTAssertEqual(attempts, 0)
+    }
+
+    func testActivationEntryCannotBeMistakenForLicensedIsland() throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("XNOOK_RENDER_UI=1 检查激活入口窗口")
+        }
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 160, height: 34)
+        let panel = LicenseExpiryWindowController.makeActivationEntry(frame: frame) {}
+        defer { panel.close() }
+        XCTAssertEqual(panel.frame.size, frame.size)
+        XCTAssertNotNil(panel.contentView)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNotEqual(Int(panel.level.rawValue), IslandHandoffVisibility.windowLevel(for: "com.meteorkid.xnook"))
     }
 
     func testWakeLocksExpiredLeaseBeforeWaitingForNetworkRefresh() async throws {
@@ -355,7 +446,7 @@ private final class LicenseLifecycleFixture {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(store.data)) as? [String: Any])
     }
     func responseData(kind: String = "lifetime", entitlement: TimeInterval? = nil,
-                      offlineDuration: TimeInterval = 600) throws -> Data {
+                      offlineDuration: TimeInterval = 600, token: String = "audit-token") throws -> Data {
         let payload: [String: Any] = ["version": 1, "productId": "xnook", "deviceId": device,
             "licenseId": "audit-license", "kind": kind, "issuedAt": now, "expiresAt": now + offlineDuration,
             "entitlementExpiresAt": entitlement as Any? ?? NSNull()]
@@ -364,6 +455,6 @@ private final class LicenseLifecycleFixture {
         }
         let segment = base64URL(try JSONSerialization.data(withJSONObject: payload))
         let lease = "MSL1.\(segment).\(base64URL(try key.signature(for: Data("MSL1.\(segment)".utf8))))"
-        return try JSONSerialization.data(withJSONObject: ["lease": lease, "deviceToken": "audit-token"])
+        return try JSONSerialization.data(withJSONObject: ["lease": lease, "deviceToken": token])
     }
 }

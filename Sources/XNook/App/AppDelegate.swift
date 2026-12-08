@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingIslandShowURL: URL?
     private var lastInboundMotionUptime: TimeInterval = -.infinity
     private var hasExplicitIslandVisibilityRequest = false
+    private var revealAfterAuthorization = false
+    private var wasIslandVisibleWhenAuthorizationLocked = false
     private var ownsSharedData = false
     private(set) var licenseRetainedNotesManager: NotesManager?
     /// 统一的 isSwitchingApps 清除 WorkItem，确保只有一个活跃的清除计时器
@@ -118,10 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             let license = LicenseManager.shared
             license.onAccessChange = { [weak self] allowed in self?.applyLicenseAccess(allowed) }
+            license.onDeviceRebindingRequired = { [weak self] in self?.presentActivation() }
             self.applyLicenseAccess(license.state.allowsAccess)
-            license.startMonitoring {
+            license.startMonitoring { [weak self] in
                 if license.shouldPresentInitialActivationWindow {
-                    LicenseExpiryWindowController.shared.show()
+                    self?.presentActivation()
                 }
             }
         }
@@ -160,6 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 授权到期与唤醒共用一个门禁，同时停止窗口和后台服务。
     func applyLicenseAccess(_ allowed: Bool) {
         guard allowed else {
+            if let window = notchWindow, window.isVisible, !window.isHiddenByIslandSwitch {
+                wasIslandVisibleWhenAuthorizationLocked = true
+                keepActivationEntry(on: window.screen)
+            } else if notchWindow == nil {
+                // 冷启动暂未恢复授权时也留一个可点的入口，不在后台重试期间抢焦点。
+                keepActivationEntry(on: nil)
+            }
             if let notesManagerForTermination { licenseRetainedNotesManager = notesManagerForTermination }
             NotificationCenter.default.post(name: .xnookLicenseLocked, object: nil)
             notesManagerForTermination?.flushPendingChanges()
@@ -193,9 +203,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupScrollMonitor()
         setupLinkedIslandPreviewService()
         globalPanelShortcut.activate()
-        if let pendingIslandShowURL { handleIslandCommand(pendingIslandShowURL) }
+        if revealAfterAuthorization {
+            pendingIslandShowURL = nil
+            showIsland(preferMouseScreen: false, hidePeers: true)
+        } else if let pendingIslandShowURL {
+            handleIslandCommand(pendingIslandShowURL)
+        } else if wasIslandVisibleWhenAuthorizationLocked, !isOtherIslandVisible {
+            showIsland(preferMouseScreen: false, hidePeers: false)
+        }
+        revealAfterAuthorization = false
+        wasIslandVisibleWhenAuthorizationLocked = false
         scheduleInitialVisibilityResolution()
         updateManager.startAutoCheck()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard ownsSharedData else { return true }
+        showNotch()
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -248,10 +273,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleActivationURL(_ url: URL) {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let code = components.queryItems?.first(where: { $0.name == "code" })?.value,
-              !code.isEmpty else { LicenseExpiryWindowController.shared.show(); return }
+              !code.isEmpty else { presentActivation(explicitlyOpened: true); return }
         Task { @MainActor in
             if case .failure = await LicenseManager.shared.activate(input: code) {
-                LicenseExpiryWindowController.shared.show()
+                presentActivation(explicitlyOpened: true)
             }
         }
     }
@@ -274,6 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window = notchWindow else {
             pendingIslandShowURL = url
             if ownsSharedData {
+                if url.query == nil, !LicenseManager.shared.state.allowsAccess {
+                    presentActivation(explicitlyOpened: true)
+                }
                 // 授权启动验证失败后，明确切换操作可用已有凭据再验证一次。
                 Task { @MainActor in
                     let license = LicenseManager.shared
@@ -462,16 +490,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 showIsland(preferMouseScreen: false, hidePeers: true)
             }
+        } else {
+            showNotch()
         }
     }
 
     @objc private func showNotch() {
+        if notchWindow == nil, !LicenseManager.shared.state.allowsAccess {
+            presentActivation(explicitlyOpened: true)
+            return
+        }
         showIsland(preferMouseScreen: false, hidePeers: true)
     }
 
     func openLayoutEditor() {
-        showIsland(preferMouseScreen: false, hidePeers: true)
+        showNotch()
+        guard notchWindow != nil else { return }
         NotificationCenter.default.post(name: .xnookEditPanelLayout, object: nil)
+    }
+
+    private var isOtherIslandVisible: Bool {
+        let switcher = AppSwitcher.shared
+        return switcher.otherIslandNames.contains { switcher.isIslandVisible(named: $0) }
+    }
+
+    private func keepActivationEntry(on screen: NSScreen?) {
+        LicenseExpiryWindowController.shared.keepActivationEntry(on: screen, besideOtherIsland: isOtherIslandVisible) { [weak self] in
+            self?.presentActivation(explicitlyOpened: true)
+        }
+    }
+
+    private func presentActivation(explicitlyOpened: Bool = false) {
+        if !LicenseManager.shared.state.allowsAccess {
+            if explicitlyOpened { revealAfterAuthorization = true }
+            keepActivationEntry(on: notchWindow?.screen)
+        }
+        LicenseExpiryWindowController.shared.show()
     }
 
     @objc func openPreferences() {
@@ -599,6 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         LicenseManager.shared.stopMonitoring()
+        LicenseExpiryWindowController.shared.close()
         updateManager.stopAutoCheck()
         linkedIslandPreviewService?.stop()
         linkedIslandPreviewService = nil

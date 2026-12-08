@@ -9,9 +9,9 @@ import MeteorLicenseCore
 struct LicenseActivationView: View {
 
     /// 独立授权窗口使用较紧凑的布局。
-    var isCompact: Bool = false
+    let isCompact: Bool
 
-    @State private var license = LicenseManager.shared
+    @State private var license: LicenseManager
     @State private var input: String = ""
     @State private var message: String?
     @State private var isError = false
@@ -19,10 +19,21 @@ struct LicenseActivationView: View {
     @State private var showsRebinding = false
     @FocusState private var inputFocused: Bool
 
+    @MainActor
+    init(isCompact: Bool = false, license: LicenseManager? = nil) {
+        self.isCompact = isCompact
+        _license = State(initialValue: license ?? .shared)
+    }
+
+    var showsDirectActivationForm: Bool {
+        license.offersDirectActivation || license.requiresDeviceRebinding
+            || (isCompact && !license.state.allowsAccess && license.state != .unconfigured)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: isCompact ? 16 : 20) {
             statusSection
-            if license.offersDirectActivation {
+            if showsDirectActivationForm {
                 activationForm
             } else if license.offersDeviceRebinding {
                 DisclosureGroup(L10n.localized(zh: "重新绑定此设备", en: "Link this device again"), isExpanded: $showsRebinding) {
@@ -39,7 +50,10 @@ struct LicenseActivationView: View {
         }
         .onAppear {
             license.refresh()
-            inputFocused = license.offersDirectActivation
+            inputFocused = showsDirectActivationForm
+        }
+        .onChange(of: showsDirectActivationForm) { _, visible in
+            if visible && isCompact { inputFocused = true }
         }
     }
 
@@ -131,6 +145,7 @@ struct LicenseActivationView: View {
                 .foregroundStyle(.secondary)
 
             TextEditor(text: $input)
+                .accessibilityIdentifier("license-activation-code")
                 .font(.system(size: 11, design: .monospaced))
                 .frame(height: isCompact ? 76 : 64)
                 .padding(6)

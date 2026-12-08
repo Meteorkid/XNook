@@ -18,9 +18,49 @@ final class LicenseExpiryWindowController {
     static let shared = LicenseExpiryWindowController()
 
     private var window: NSWindow?
+    private var activationEntry: NSPanel?
     private var activationObserver: NSObjectProtocol?
 
     private init() {}
+
+    func keepActivationEntry(on screen: NSScreen?, besideOtherIsland: Bool, action: @escaping () -> Void) {
+        guard let screen = screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let width = min(160, visible.width)
+        let x = besideOtherIsland ? visible.minX + min(12, visible.width - width) : visible.midX - width / 2
+        let frame = NSRect(x: x, y: visible.maxY - 38, width: width, height: 34)
+        let panel = activationEntry ?? Self.makeActivationEntry(frame: frame, action: action)
+        activationEntry = panel
+        panel.setFrame(frame, display: true)
+        panel.orderFrontRegardless()
+    }
+
+    static func makeActivationEntry(frame: NSRect, action: @escaping () -> Void) -> NSPanel {
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
+        // 激活入口与正式小岛使用不同层级，避免联动将它识别为接管成功。
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+
+        let entry = Button(action: action) {
+            Label(L10n.localized(zh: "输入激活码", en: "Enter activation code"), systemImage: "lock.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.black, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("license-activation-entry")
+        panel.contentView = NotchHostingView(rootView: entry)
+        return panel
+    }
 
     /// 显示激活窗口。重复调用只会把已有窗口前置。
     func show() {
@@ -65,6 +105,8 @@ final class LicenseExpiryWindowController {
         }
         window?.orderOut(nil)
         window = nil
+        activationEntry?.close()
+        activationEntry = nil
     }
 }
 

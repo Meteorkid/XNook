@@ -11,8 +11,11 @@ public final class SoftwareLicenseSession {
     public var hasStoredAuthorization: Bool {
         record.lease != nil || record.deviceToken != nil
     }
+    public var requiresDeviceRebinding: Bool {
+        record.serverBlocked && hasStoredAuthorization
+    }
     public var canRecoverAuthorizationAutomatically: Bool {
-        verifier != nil && (storageFailed || record.deviceToken != nil)
+        verifier != nil && !requiresDeviceRebinding && (storageFailed || record.deviceToken != nil)
     }
     public var nextDeadline: Date? {
         if case .active(let payload) = state { return payload.deadline }

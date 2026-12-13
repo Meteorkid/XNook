@@ -144,6 +144,17 @@ final class PanelExpansionNativeTests: XCTestCase {
     }
 
     func testExpansionMorphMaintainsTheScreenCenter() async throws {
+        try await verifyExpansion()
+    }
+
+    func testLocalScrollAnimationStartBudget() async throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_MEASURE_SCROLL"] == "1" else {
+            throw XCTSkip("设置 XNOOK_RENDER_UI=1 XNOOK_MEASURE_SCROLL=1 采样本地合成滚动")
+        }
+        try await verifyExpansion(measureScrolls: true)
+    }
+
+    private func verifyExpansion(measureScrolls: Bool = false) async throws {
         guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
             throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证原生居中展开")
         }
@@ -158,10 +169,15 @@ final class PanelExpansionNativeTests: XCTestCase {
         fixture.defaults.set(false, forKey: "showLiveCaptions")
         fixture.defaults.set(620.0, forKey: "panelWidth")
         fixture.defaults.set(false, forKey: "panelAutoSize")
+        fixture.defaults.set(true, forKey: "scrollDownToExpandPanel")
 
-        let window = NotchWindow(defaults: fixture.defaults, markVisible: {}, onExplicitShow: {})
+        let screen = NSScreen.main?.frame
+        let window = NotchWindow(pointerLocation: {
+            guard let screen else { return .zero }
+            return CGPoint(x: screen.midX, y: screen.maxY - 2)
+        }, defaults: fixture.defaults, markVisible: {}, onExplicitShow: {})
         NSWorkspace.shared.notificationCenter.removeObserver(window)
-        defer { window.close() }
+        defer { window.tearDown() }
         let container = try XCTUnwrap(window.contentView)
         var requestedWidth: CGFloat?
         let taskInbox = PendingTaskCoordinator(pending: PendingTaskManager(
@@ -197,6 +213,39 @@ final class PanelExpansionNativeTests: XCTestCase {
         }
         let source = screenFrame()
         XCTAssertGreaterThan(source.width, 0)
+
+        if measureScrolls {
+            // 只发给本进程的透明测试窗口，事件返回后立刻退出，避免下一帧获取键盘焦点。
+            guard screen != nil else { throw XCTSkip("本地合成滚动需要可用屏幕") }
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0
+            for run in 1...5 {
+                if run > 1 {
+                    NotificationCenter.default.post(name: .xnookCollapse, object: nil)
+                    let deadline = ProcessInfo.processInfo.systemUptime + 4
+                    while !window.isCollapsedPreviewReady, ProcessInfo.processInfo.systemUptime < deadline {
+                        container.layoutSubtreeIfNeeded()
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    XCTAssertTrue(window.isCollapsedPreviewReady)
+                }
+                var samples: [PanelExpansionTiming.Sample] = []
+                window.expansionTiming = PanelExpansionTiming(sink: { samples.append($0) })
+                window.orderFrontRegardless()
+                let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                                  wheelCount: 2, wheel1: -3, wheel2: 0, wheel3: 0))
+                event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(CGScrollPhase.began.rawValue))
+                window.sendEvent(try XCTUnwrap(NSEvent(cgEvent: event)))
+                window.orderOut(nil)
+                let recognition = try XCTUnwrap(samples.first { $0.stage == .recognized })
+                let start = try XCTUnwrap(samples.first { $0.stage == .animationStart })
+                XCTAssertEqual(start.source, .scroll)
+                XCTAssertEqual(recognition.expansion, start.expansion)
+                print("Synthetic local scroll run=\(run) recognizedMS=\(recognition.milliseconds) animationStartMS=\(start.milliseconds)")
+                XCTAssertLessThanOrEqual(start.milliseconds, 37)
+            }
+            return
+        }
 
         NotificationCenter.default.post(name: .xnookScrollDown, object: nil)
         let destinationWidth = try XCTUnwrap(requestedWidth)

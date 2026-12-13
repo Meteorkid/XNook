@@ -40,7 +40,11 @@ final class NotchWindow: NSPanel {
     }
 
     func maximumExpandedContentSize() -> CGSize {
-        let screen = layoutScreen()
+        Self.maximumExpandedContentSize(on: layoutScreen())
+    }
+
+    /// 设置页只读当前窗口所在屏的上限，不参与鼠标跟随或更新屏幕跟踪状态。
+    static func maximumExpandedContentSize(on screen: NSScreen?) -> CGSize {
         let width = screen.map { Self.maximumExpandedContentWidth(forScreenWidth: $0.visibleFrame.width) }
             ?? Self.maxExpandedWidth
         let height = screen.map { Self.maximumExpandedContentHeight(for: $0) }
@@ -111,6 +115,15 @@ final class NotchWindow: NSPanel {
     let activityState = PanelActivityState()
     private var isTornDown = false
     private var isClosed = false
+
+    /// AppKit 可能暂时保留已关闭的旧窗口。仅隐藏的待接管小岛仍是有效宿主。
+    static func contentHost(owner: NotchWindow?, cached: NotchWindow?,
+                            windows: @autoclosure () -> [NSWindow]) -> NotchWindow? {
+        func available(_ window: NotchWindow) -> Bool { !window.isTornDown && !window.isClosed }
+        if let owner, available(owner) { return owner }
+        if let cached, available(cached) { return cached }
+        return windows().lazy.compactMap { $0 as? NotchWindow }.first(where: available)
+    }
     private lazy var mouseTracking = PanelMouseTrackingController { [weak self] in
         self?.followMouseIfScreenChanged()
     }
@@ -996,15 +1009,8 @@ final class NotchWindow: NSPanel {
         guard let screen = layoutScreen(recenterIfOffscreen: true) else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            setFrameDirect(
-                NSRect(
-                    x: frame.origin.x,
-                    y: frame.origin.y,
-                    width: w,
-                    height: h
-                ),
-                on: nil, display: display
-            )
+            setFrameDirect(Self.fallbackFrame(width: w, height: h, anchoredTo: frame),
+                           on: nil, display: display)
             CATransaction.commit()
             return
         }
@@ -1037,15 +1043,7 @@ final class NotchWindow: NSPanel {
             dragTracking = false
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            setFrameDirect(
-                NSRect(
-                    x: frame.origin.x,
-                    y: frame.origin.y,
-                    width: targetW,
-                    height: targetH
-                ),
-                on: nil
-            )
+            setFrameDirect(Self.fallbackFrame(width: targetW, height: targetH, anchoredTo: frame), on: nil)
             CATransaction.commit()
             return
         }
@@ -1115,13 +1113,15 @@ final class NotchWindow: NSPanel {
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
-    private static func fallbackFrame(width: CGFloat, height: CGFloat) -> NSRect {
-        NSRect(
-            x: 0,
-            y: 0,
-            width: max(1, width),
-            height: max(collapsedHitHeight, height)
-        )
+    /// 显示器列表暂时为空时，以窗口原来的顶部中点展开和收起。
+    static func fallbackFrame(width: CGFloat, height: CGFloat, anchoredTo previous: NSRect? = nil) -> NSRect {
+        let size = NSSize(width: width.isFinite ? max(1, width) : 1,
+                          height: height.isFinite ? max(collapsedHitHeight, height) : collapsedHitHeight)
+        guard let previous, previous.midX.isFinite, previous.maxY.isFinite else {
+            return NSRect(origin: .zero, size: size)
+        }
+        return NSRect(x: previous.midX - size.width / 2, y: previous.maxY - size.height,
+                      width: size.width, height: size.height)
     }
 
     static func bestScreen() -> NSScreen? {

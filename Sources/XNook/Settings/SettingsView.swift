@@ -25,10 +25,15 @@ struct SettingsView: View {
     @State private var layoutLibraryBaseSignature = ""
     @State private var layoutSaveError: String?
     @AppStorage("panelLayout.v1") private var panelLayoutData = Data()
+    private let readPanelSizeLimit: @MainActor () -> CGSize
 
     init(layoutDefaults: UserDefaults = .standard, search: SettingsSearchState? = nil,
          permissions: SettingsPermissions? = nil, claudeReceiver: ClaudeCompletionReceiver? = nil,
-         claudeConfiguration: String? = nil, globalPanelShortcut: GlobalPanelShortcutController? = nil) {
+         claudeConfiguration: String? = nil, globalPanelShortcut: GlobalPanelShortcutController? = nil,
+         readPanelSizeLimit: @escaping @MainActor () -> CGSize = {
+             NotchWindow.maximumExpandedContentSize(on: AppDelegate.shared?.notchWindow?.screen ?? NSScreen.main)
+         }) {
+        self.readPanelSizeLimit = readPanelSizeLimit
         _panelLayoutStore = State(initialValue: PanelLayoutStore(defaults: layoutDefaults))
         _layoutProfiles = State(initialValue: PanelLayoutProfileStore(defaults: layoutDefaults))
         _search = State(initialValue: search ?? SettingsSearchState())
@@ -57,10 +62,10 @@ struct SettingsView: View {
     @AppStorage(MediaSourcePreference.modeKey) private var mediaSourceMode = MediaSourcePreference.autoMode
     @AppStorage(MediaSourcePreference.customKey) private var mediaSourceCustom = ""
 
-    private var panelHeightRange: ClosedRange<Double> {
-        let upper = max(1, Double(panelContentSizeLimit.height))
-        return min(160, upper)...upper
-    }
+    // 偏好表示用户希望的上限。临时的小屏约束只参与布局，不应写回跨屏共用的设置。
+    @State private var panelContentSizeLimit: CGSize?
+    private let panelHeightRange = 160.0...Double(NotchWindow.maxExpandedHeight)
+    private let panelWidthRange = 160.0...Double(NotchWindow.maxExpandedWidth)
 
     private var selectedPanelHeightMode: PanelHeightMode {
         PanelHeightMode.resolved(storedValue: panelHeightMode, legacyAutomaticallyFit: panelAutoSize)
@@ -76,16 +81,6 @@ struct SettingsView: View {
             }
             automaticallyFit.wrappedValue = enabled
         })
-    }
-
-    private var panelWidthRange: ClosedRange<Double> {
-        let upper = max(1, Double(panelContentSizeLimit.width))
-        return min(160, upper)...upper
-    }
-
-    private var panelContentSizeLimit: CGSize {
-        AppDelegate.shared?.notchWindow?.maximumExpandedContentSize()
-            ?? CGSize(width: NotchWindow.maxExpandedWidth, height: NotchWindow.maxExpandedHeight)
     }
 
     var body: some View {
@@ -119,7 +114,7 @@ struct SettingsView: View {
         .frame(minHeight: 400, maxHeight: 700)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            clampPanelHeightToVisibleRange()
+            panelContentSizeLimit = readPanelSizeLimit()
             panelLayoutStore.reload()
             permissions.refresh()
         }
@@ -140,7 +135,11 @@ struct SettingsView: View {
         .onChange(of: showNookFlowHistory) { _, _ in panelLayoutStore.reload() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in panelLayoutStore.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            clampPanelHeightToVisibleRange()
+            panelContentSizeLimit = readPanelSizeLimit()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { change in
+            guard change.object is NotchWindow else { return }
+            panelContentSizeLimit = readPanelSizeLimit()
         }
     }
 
@@ -678,13 +677,7 @@ struct SettingsView: View {
                         AppStorageSlider(key: "panelBaseHeight", range: panelHeightRange, format: "%.2fpt")
                             .disabled(selectedPanelHeightMode != .limited)
                     }
-                    Text(selectedPanelHeightMode == .automatic ? L10n.panelHeightAutomaticStatus
-                        : L10n.panelHeightLimitedStatus(panelBaseHeight))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.bottom, 10)
-                        .accessibilityIdentifier("settingsPanelHeightStatus")
-                        .expandedPanelDebugFrame(id: "settingsPanelHeightStatus")
+                    panelSizeStatus
                 }
             }
 
@@ -799,9 +792,23 @@ struct SettingsView: View {
         }
     }
 
-    private func clampPanelHeightToVisibleRange() {
-        panelBaseHeight = min(max(panelBaseHeight, panelHeightRange.lowerBound), panelHeightRange.upperBound)
-        panelWidth = min(max(panelWidth, panelWidthRange.lowerBound), panelWidthRange.upperBound)
+    private var panelSizeStatus: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(selectedPanelHeightMode == .automatic ? L10n.panelHeightAutomaticStatus
+                : L10n.panelHeightLimitedStatus(panelBaseHeight))
+                .accessibilityIdentifier("settingsPanelHeightStatus")
+                .expandedPanelDebugFrame(id: "settingsPanelHeightStatus")
+            if let limit = panelContentSizeLimit,
+               panelWidth > limit.width || (selectedPanelHeightMode == .limited && panelBaseHeight > limit.height) {
+                let size = String(format: "%.0f × %.0f pt", limit.width, limit.height)
+                Text(L10n.localized(zh: "当前屏幕最多可用 \(size)。已保留原设置，换回大屏后自动恢复。",
+                                    en: "This display allows up to \(size). Your settings are kept for larger displays."))
+                    .expandedPanelDebugFrame(id: "settingsPanelScreenLimit")
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 10)
     }
 
     // MARK: - Integration 面板

@@ -12,11 +12,20 @@ final class TrayManager {
     private(set) var issue: Issue?
     var unavailableFileCount: Int { unresolvedRecords.count }
 
-    enum Issue: Equatable {
+    enum Issue: Error, Equatable {
         case readFailed
         case saveFailed
         case bookmarkCreationFailed
         case fileUnavailable
+
+        var message: String {
+            switch self {
+            case .readFailed: return L10n.trayReadFailed
+            case .saveFailed: return L10n.traySaveFailed
+            case .bookmarkCreationFailed: return L10n.trayBookmarkFailed
+            case .fileUnavailable: return L10n.trayFileUnavailable
+            }
+        }
     }
 
     private let storageURL: URL
@@ -26,6 +35,8 @@ final class TrayManager {
     private let loadDropURL: @MainActor (NSItemProvider) async throws -> URL
     private var unresolvedRecords: [FileRecord] = []
     private var storageIsReadable = true
+    private var removals = RemovalHistory<TrayFile>()
+    var lastRemovedFile: TrayFile? { storageIsReadable ? removals.latest : nil }
 
     private static var defaultStorageURL: URL {
         guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -180,6 +191,7 @@ final class TrayManager {
 
         files = validFiles
         self.unresolvedRecords = unresolvedRecords
+        if removals.latest != nil { removals.discard(Set(records.map(\.id))) }
         storageIsReadable = true
         issue = nil
         // 所有保存路径共享未解析记录，后续增删文件时也不会丢失离线磁盘中的条目。
@@ -195,10 +207,12 @@ final class TrayManager {
     @discardableResult
     func addFiles(from urls: [URL]) -> Bool {
         guard storageIsReadable, !urls.isEmpty else { return false }
-        guard urls.allSatisfy(\.isFileURL) else {
-            issue = .fileUnavailable
-            return false
-        }
+        return storePreparedFiles(prepareFiles(from: urls))
+    }
+
+    /// 拖入后先取得本批次的授权书签，在用户选定去向之前不写托盘。
+    private func prepareFiles(from urls: [URL]) -> Result<[TrayFile], Issue> {
+        guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return .failure(.fileUnavailable) }
 
         var newFiles: [TrayFile] = []
         newFiles.reserveCapacity(urls.count)
@@ -211,8 +225,7 @@ final class TrayManager {
             }
 
             guard let bookmarkData = try? makeBookmark(url) else {
-                issue = .bookmarkCreationFailed
-                return false
+                return .failure(.bookmarkCreationFailed)
             }
 
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -226,14 +239,20 @@ final class TrayManager {
             ))
         }
 
-        // 全批书签准备成功后再提交，避免后一个文件失败时留下半批记录。
-        let previousFiles = files
-        files.append(contentsOf: newFiles)
-        guard saveFiles() else {
-            files = previousFiles
+        return .success(newFiles)
+    }
+
+    @discardableResult
+    func storePreparedFiles(_ result: Result<[TrayFile], Issue>) -> Bool {
+        guard storageIsReadable else { return false }
+        switch result {
+        case .failure(let failure):
+            issue = failure
             return false
+        case .success(let batch):
+            guard !batch.isEmpty else { return false }
+            return saveFiles(replacingWith: files + batch)
         }
-        return true
     }
 
     func addFile(from pasteboard: NSPasteboard) {
@@ -245,6 +264,13 @@ final class TrayManager {
 
     func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         guard storageIsReadable else { return false }
+        return prepareDrop(providers) { [weak self] result in
+            self?.storePreparedFiles(result)
+        }
+    }
+
+    func prepareDrop(_ providers: [NSItemProvider],
+                     completion: @escaping @MainActor (Result<[TrayFile], Issue>) -> Void) -> Bool {
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         guard !fileProviders.isEmpty else { return false }
 
@@ -263,21 +289,31 @@ final class TrayManager {
             }
             let urls = results.compactMap { $0 }
             guard urls.count == fileProviders.count else {
-                if storageIsReadable { issue = .fileUnavailable }
+                completion(.failure(.fileUnavailable))
                 return
             }
-            addFiles(from: urls)
+            completion(prepareFiles(from: urls))
         }
         return true
     }
 
     func removeFile(_ file: TrayFile) {
-        guard storageIsReadable, files.contains(where: { $0.id == file.id }) else { return }
-        let previousFiles = files
-        files.removeAll { $0.id == file.id }
-        if !saveFiles() {
-            files = previousFiles
-        }
+        guard storageIsReadable, let index = files.firstIndex(where: { $0.id == file.id }) else { return }
+        let original = files
+        var candidate = original
+        candidate.remove(at: index)
+        guard saveFiles(replacingWith: candidate) else { return }
+        removals.record(at: index, in: original)
+    }
+
+    @discardableResult
+    func undoRemoval() -> Bool {
+        guard storageIsReadable, let file = removals.latest,
+              !unresolvedRecords.contains(where: { $0.id == file.id }),
+              let candidate = removals.restoringLatest(in: files),
+              saveFiles(replacingWith: candidate) else { return false }
+        removals.discard([file.id])
+        return true
     }
 
     func openFile(_ file: TrayFile) {
@@ -347,16 +383,22 @@ final class TrayManager {
     // MARK: - Private Methods
 
     @discardableResult
-    private func saveFiles() -> Bool {
+    private func saveFiles(replacingWith candidate: [TrayFile]? = nil) -> Bool {
         guard storageIsReadable else { return false }
-        let records = unresolvedRecords + files.map { FileRecord(from: $0) }
+        let records = unresolvedRecords + (candidate ?? files).map { FileRecord(from: $0) }
         do {
             let data = try JSONEncoder().encode(records)
             try FileManager.default.createDirectory(
                 at: storageURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try writeData(data, storageURL)
+            do {
+                try writeData(data, storageURL)
+            } catch {
+                // 仅在存储内容与本批候选完全相同时确认写入，避免误重试。
+                guard (try? Data(contentsOf: storageURL)) == data else { throw error }
+            }
+            if let candidate { files = candidate }
             issue = nil
             return true
         } catch {

@@ -21,6 +21,7 @@ struct NotchContentView: View {
     @State private var focusResources: FocusResourceCoordinator
     @State private var activityCoordinator: PanelActivityCoordinator
     @State private var taskInbox: PendingTaskCoordinator?
+    @State private var quickCapture = QuickCapture()
     @State private var deadlineMonitor: FocusDeadlineMonitor?
     private let expandedContentOnly: Bool
     private let enabledWidgetsOverride: [WidgetType]?
@@ -462,7 +463,7 @@ struct NotchContentView: View {
                     containerWidth: shapeWidth,
                     containerHeight: collapsedShapeHeight,
                     onTap: { expand(to: .expanded, from: .pointer) },
-                    onFileDrop: trayManager.handleDrop,
+                    onFileDrop: focusResources.handleFileDrop,
                     activitySummary: activityCoordinator.current?.title
                 )
                 .gesture(
@@ -506,6 +507,10 @@ struct NotchContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .contextMenu {
+            if taskInbox != nil {
+                Button(L10n.quickCapture, action: openQuickCapture)
+                    .disabled(isEditingPanelLayout || isTaskLinksPresented || isChoosingAction)
+            }
             Button(L10n.preferences) {
                 openSettingsWindow()
             }
@@ -517,8 +522,40 @@ struct NotchContentView: View {
         .preferredColorScheme(colorScheme)
     }
 
-    private var islandPresentationBody: some View {
+    private var isChoosingAction: Bool { focusResources.fileDrop != nil || quickCapture.isPresented }
+
+    private func openQuickCapture() {
+        guard taskInbox != nil, !isChoosingAction, !isEditingPanelLayout, !isTaskLinksPresented else { return }
+        if !isExpanded { expand(to: .expanded, from: .pointer) }
+        quickCapture.isPresented = true
+    }
+
+    private func dismissQuickAction() {
+        focusResources.cancelFileDrop()
+        quickCapture.isPresented = false
+    }
+
+    private var islandWithQuickActions: some View {
         islandLayout
+            .popover(isPresented: Binding<Bool>(
+                get: { isExpanded && showContent && isChoosingAction },
+                set: { if !$0 { dismissQuickAction() } }
+            ), arrowEdge: .bottom) {
+                if focusResources.fileDrop != nil {
+                    FileDropChoiceView(resources: focusResources)
+                } else if quickCapture.isPresented, let taskInbox {
+                    QuickCaptureView(capture: quickCapture, inbox: taskInbox, resources: focusResources)
+                }
+            }
+            .onChange(of: isChoosingAction) { _, presented in
+                if presented { cancelExpandedAutoHide() }
+                else if isExpanded { scheduleExpandedAutoHide() }
+                activityCoordinator.refreshPresentation()
+            }
+    }
+
+    private var islandPresentationBody: some View {
+        islandWithQuickActions
         .onChange(of: isReadyForLinkedPreview, initial: true) { _, _ in
             updateLinkedPreviewReadiness()
         }
@@ -568,6 +605,7 @@ struct NotchContentView: View {
         }
         .onChange(of: state) { _, newState in
             if newState == .collapsed {
+                dismissQuickAction()
                 cancelExpandedAutoHide()
             } else {
                 scheduleExpandedAutoHide()
@@ -738,6 +776,7 @@ struct NotchContentView: View {
             cancelExpandedAutoHide()
         }
         .onDisappear {
+            dismissQuickAction()
             collapseGeneration += 1
             expandPending = false
             collapseAnimating = false
@@ -922,6 +961,7 @@ struct NotchContentView: View {
             return
         }
         guard !isEditingPanelLayout || force else { return }
+        guard !isChoosingAction || force else { return }
         guard Self.allowsCollapse(isTaskLinksPresented: isTaskLinksPresented, forced: force) else { return }
         notchWindow?.expansionTiming?.cancel()
         notchWindow?.isCollapsedPreviewReady = false
@@ -1178,17 +1218,10 @@ struct NotchContentView: View {
     }
 
     private func resolveNotchWindow() -> NotchWindow? {
-        if let appDelegateWindow = AppDelegate.shared?.notchWindow {
-            if notchWindow !== appDelegateWindow {
-                notchWindow = appDelegateWindow
-            }
-            return appDelegateWindow
-        }
-
-        if notchWindow == nil {
-            notchWindow = NSApp.windows.first(where: { $0 is NotchWindow }) as? NotchWindow
-        }
-        return notchWindow
+        let host = NotchWindow.contentHost(owner: AppDelegate.shared?.notchWindow, cached: notchWindow,
+                                           windows: NSApp.windows)
+        if notchWindow !== host { notchWindow = host }
+        return host
     }
 
     /// 调度单次轮询，完成后根据鼠标距离决定下次频率
@@ -1386,7 +1419,7 @@ struct NotchContentView: View {
 
     private func shouldKeepPanelOpen(_ window: NotchWindow) -> Bool {
         notesManager.isEditing || isEditingPanelLayout || isPanelInteractionActive || isTaskLinksPresented
-            || cardMorph.transition != nil || window.isDragging
+            || isChoosingAction || cardMorph.transition != nil || window.isDragging
             || window.attachedSheet != nil
             || (window.childWindows?.contains(where: \.isVisible) ?? false)
             || (window.isKeyWindow && window.firstResponder is NSTextView)
@@ -1404,7 +1437,7 @@ struct NotchContentView: View {
                 characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags
             ) else { return false }
             guard !event.isARepeat else { return true }
-            guard !isEditingPanelLayout else { return false }
+            guard !isEditingPanelLayout, !isChoosingAction else { return false }
             switch action {
             case .overview:
                 select(nil)
@@ -1572,7 +1605,8 @@ struct NotchContentView: View {
             visiblePanelHeight: naturalExpandedHeight,
             transitionAvailableHeight: availablePanelSize.height,
             transitionManualHeight: panelBaseHeight,
-            onMediaWindowSizeChanged: { scheduleExpandedWindowResize() }
+            onMediaWindowSizeChanged: { scheduleExpandedWindowResize() },
+            onQuickCapture: taskInbox == nil ? nil : openQuickCapture
         )
         .environment(\.mediaSeekInteractionEnabled,
             expandedContentOnly || (isExpanded && showContent && isWindowVisible && !isEditingPanelLayout))
@@ -1589,7 +1623,7 @@ struct NotchContentView: View {
             pushLyricsToCaption()
         }
         // 缓存 NotchWindow 引用，后续直接使用
-        notchWindow = NSApp.windows.first(where: { $0 is NotchWindow }) as? NotchWindow
+        _ = resolveNotchWindow()
 
         // 如果窗口尚未就绪，递增延迟重试（0.3s → 0.6s → 1.0s）
         if notchWindow == nil {
@@ -1597,8 +1631,7 @@ struct NotchContentView: View {
             for delay in delays {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
                     guard notchWindow == nil else { return } // 已找到则跳过后续重试
-                    notchWindow = NSApp.windows.first(where: { $0 is NotchWindow }) as? NotchWindow
-                    if let window = notchWindow {
+                    if let window = resolveNotchWindow() {
                         islandObscuredByNotch = window.isObscuredByPhysicalNotch()
                         availablePanelSize = window.maximumExpandedContentSize()
                         installKeyboardHandler(on: window)
@@ -1659,7 +1692,7 @@ struct NotchContentView: View {
             return PanelActivityPresentationContext(
                 isWindowActive: window.activityState.isActive && window.occlusionState.contains(.visible) && !window.isHiddenByUser
                     && !window.isHiddenByIslandSwitch && !window.isSwitchingApps,
-                isEditing: notes.isEditing || isPanelInteractionActive || isTaskLinksPresented || isEditingPanelLayout,
+                isEditing: notes.isEditing || isPanelInteractionActive || isTaskLinksPresented || isEditingPanelLayout || isChoosingAction,
                 isRequestingPermission: calendar.isRequestingAccess,
                 hasModalWindow: NSApp.modalWindow != nil,
                 hasAttachedSheet: window.attachedSheet != nil,

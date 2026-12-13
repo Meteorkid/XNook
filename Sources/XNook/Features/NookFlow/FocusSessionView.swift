@@ -41,6 +41,7 @@ struct FocusSessionView: View {
     let section: Section
     /// 父卡片扣除自身装饰后的内容高度，包含本视图的内边距。
     let availableHeight: CGFloat?
+    let inlineTaskActions: Bool
     let resources: FocusResourceCoordinator?
     let pendingTasks: PendingTaskCoordinator?
     /// 链接面板展示状态回调：展开期间父视图需要暂停面板自动收起。
@@ -60,6 +61,7 @@ struct FocusSessionView: View {
         onLinksPresentationChanged: @escaping (Bool) -> Void = { _ in },
         section: Section = .combined,
         availableHeight: CGFloat? = nil,
+        inlineTaskActions: Bool = false,
         resources: FocusResourceCoordinator? = nil,
         pendingTasks: PendingTaskCoordinator? = nil
     ) {
@@ -76,6 +78,7 @@ struct FocusSessionView: View {
         self.onLinksPresentationChanged = onLinksPresentationChanged
         self.section = section
         self.availableHeight = availableHeight
+        self.inlineTaskActions = inlineTaskActions
         self.resources = resources
         self.pendingTasks = pendingTasks
     }
@@ -85,6 +88,8 @@ struct FocusSessionView: View {
     static let historyDisplayLimitRange = 1...5
     // 保留原尺寸估算 API 供旧调用方使用；新面板按内容测量，不限制可点击行高度。
     static let historyRowHeight: CGFloat = 15
+    private static let compactRowHeight: CGFloat = 24
+    private static let compactRowSpacing = IslandTokens.Spacing.inline
 
     static func sanitizedHistoryDisplayLimit(_ value: Int) -> Int {
         min(max(value, historyDisplayLimitRange.lowerBound), historyDisplayLimitRange.upperBound)
@@ -94,12 +99,12 @@ struct FocusSessionView: View {
         24 + CGFloat(max(0, recordCount)) * historyRowHeight
     }
 
-    /// 预留标题、查看全部按钮和内边距，最小卡片也保留一条历史入口。
+    /// 网格已经扣除了卡片内边距。为标题和底部操作各留 24 pt，行距与实际布局一致。
     static func visibleHistoryCount(recordCount: Int, displayLimit: Int, availableHeight: CGFloat?) -> Int {
         let requestedCount = min(max(0, recordCount), sanitizedHistoryDisplayLimit(displayLimit))
         guard requestedCount > 0, let availableHeight, availableHeight.isFinite else { return requestedCount }
-        let rowCapacity = max(1, min(CGFloat(requestedCount), floor((availableHeight - 60) / 32)))
-        return min(requestedCount, Int(rowCapacity))
+        let capacity = floor((availableHeight - 48) / (compactRowHeight + compactRowSpacing))
+        return Int(max(1, min(CGFloat(requestedCount), capacity)))
     }
 
     private var hasHeightBudget: Bool { availableHeight?.isFinite == true }
@@ -241,14 +246,19 @@ struct FocusSessionView: View {
         }
     }
 
+    private var taskCardLayout: AnyLayout {
+        inlineTaskActions ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+    }
+
     private var manualTaskEntry: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        taskCardLayout {
             if hasHeightBudget {
                 HStack {
                     Text(L10n.sectionNookFlow).font(.system(size: 13, weight: .semibold))
-                    Spacer(minLength: 4)
+                    if !inlineTaskActions { Spacer(minLength: 4) }
                     compactFeedbackButton
                 }
+                .fixedSize(horizontal: inlineTaskActions, vertical: false)
             }
             HStack(spacing: 8) {
             Image(systemName: "plus")
@@ -357,26 +367,34 @@ struct FocusSessionView: View {
     }
 
     private func compactActiveCard(for session: FocusSession) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Label(L10n.flowActive, systemImage: "circle.fill")
-                    .foregroundStyle(.green)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                elapsedTime(for: session)
-                    .fixedSize()
-                    .foregroundStyle(IslandStyle.secondaryText)
-                compactFeedbackButton
+        taskCardLayout {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Label(L10n.flowActive, systemImage: "circle.fill")
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
+                    if !inlineTaskActions { Spacer(minLength: 4) }
+                    elapsedTime(for: session)
+                        .fixedSize()
+                        .foregroundStyle(IslandStyle.secondaryText)
+                    compactFeedbackButton
+                }
+                .font(.system(size: 11, weight: .medium))
+                Text(session.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit((availableHeight ?? 0) >= 132 ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(session.title)
+                    .expandedPanelDebugFrame(id: "focusSessionActiveTitle")
             }
-            .font(.system(size: 11, weight: .medium))
-            Text(session.title)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit((availableHeight ?? 0) >= 132 ? 2 : 1)
-                .fixedSize(horizontal: false, vertical: true)
-                .help(session.title)
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 Button { showResources(for: session.id) } label: {
-                    Image(systemName: "folder")
+                    if inlineTaskActions {
+                        Label(L10n.flowTaskDetails, systemImage: "folder")
+                    } else {
+                        Image(systemName: "folder")
+                    }
                 }
                 .help(L10n.flowTaskDetails)
                 .accessibilityLabel(L10n.flowTaskDetails)
@@ -394,13 +412,14 @@ struct FocusSessionView: View {
                 .help(L10n.flowTaskActions)
                 .accessibilityLabel(L10n.flowTaskActions)
                 .expandedPanelDebugFrame(id: "focusSessionTaskActions")
-                Spacer(minLength: 4)
+                if !inlineTaskActions { Spacer(minLength: 4) }
                 endSessionButton
                     .lineLimit(1)
                     .expandedPanelDebugFrame(id: "focusSessionEndTask")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize(horizontal: inlineTaskActions, vertical: false)
         }
     }
 
@@ -508,7 +527,7 @@ struct FocusSessionView: View {
     }
 
     private var historyList: some View {
-        VStack(alignment: .leading, spacing: hasHeightBudget ? 4 : 2) {
+        VStack(alignment: .leading, spacing: hasHeightBudget ? Self.compactRowSpacing : 2) {
             HStack {
                 Text(L10n.flowRecentTasks)
                     .font(.system(size: 12, weight: .semibold))
@@ -573,7 +592,7 @@ struct FocusSessionView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(IslandStyle.secondaryText)
         }
-        .frame(maxWidth: .infinity, minHeight: compact ? 24 : 28, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: compact ? Self.compactRowHeight : 28, alignment: .leading)
         .contentShape(Rectangle())
     }
 

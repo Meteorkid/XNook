@@ -26,6 +26,12 @@ final class PendingTaskCoordinator {
         return pending.items.filter { $0.state == .pending || started?.contains($0.id) != true }
     }
 
+    /// 保存返回错误后只核对本次分配的 ID，同名任务不是保存凭据。
+    func confirmedAddition(id: UUID) -> Bool {
+        pending.storageError == nil && (pending.items.contains { $0.id == id }
+            || focus.startedPendingTaskIDs?.contains(id) == true)
+    }
+
     func prepare() async {
         await pending.waitUntilLoaded()
         guard !hasPrepared, !isWorking else { return }
@@ -113,6 +119,25 @@ final class PendingTaskCoordinator {
         } catch {
             message = (error as? PendingTaskError) == .handoffRequiresReconciliation
                 ? L10n.inboxStartUnconfirmed : L10n.inboxSaveFailed
+        }
+    }
+
+    @discardableResult
+    func undoRemoval() async -> Bool {
+        guard !isBusy, pending.lastRemovedTask != nil else { return false }
+        guard let started = focus.startedPendingTaskIDs else {
+            message = L10n.inboxStorageUnavailable
+            return false
+        }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await pending.undoRemoval(knownStartedIDs: started)
+            message = nil
+            return true
+        } catch {
+            message = (error as? PendingTaskError) == .duplicateStoredID ? L10n.inboxIdentityConflict : L10n.inboxSaveFailed
+            return false
         }
     }
 

@@ -54,7 +54,7 @@ struct PanelLayoutConfiguration: Codable, Equatable {
 
     var version: Int = currentVersion
     var items: [PanelModulePlacement]
-    /// 旧版已保存布局缺少此字段，仍按固定网格显示；模板显式启用内容适配。
+    /// 未标记的旧布局仅在排列与标准布局一致时自动收紧。手动缩放明确写入 false。
     var fitsContent: Bool? = nil
 
     static var factoryDefault: Self {
@@ -101,6 +101,12 @@ struct PanelLayoutConfiguration: Codable, Equatable {
         items.filter(\.isVisible).sorted(by: Self.visualOrder)
     }
 
+    var hasStandardPlacement: Bool {
+        let visible = visibleItems
+        return visible == Self.legacy(enabledWidgetIDs: Set(visible.map { $0.id.rawValue }),
+                                     showHistory: visible.contains { $0.id == .recentTasks }).visibleItems
+    }
+
     /// 起始行错开的模块仍可能并排占位，需要一起计入自动宽度。
     var maximumModulesPerRow: Int {
         let visible = visibleItems
@@ -113,7 +119,8 @@ struct PanelLayoutConfiguration: Codable, Equatable {
         let components = items.sorted { $0.id.rawValue < $1.id.rawValue }.map {
             "\($0.id.rawValue):\($0.column),\($0.row),\($0.columns),\($0.rows),\($0.isVisible)"
         }
-        return "\(version)|" + components.joined(separator: "|") + (fitsContent == true ? "|fitsContent=1" : "")
+        let mode = fitsContent.map { $0 ? "|fitsContent=1" : "|fitsContent=0" } ?? ""
+        return "\(version)|" + components.joined(separator: "|") + mode
     }
 
     /// 持久化边界严格拒绝非法布局；编辑操作才会进行尺寸修正和避碰。
@@ -158,9 +165,7 @@ struct PanelLayoutConfiguration: Codable, Equatable {
 
     mutating func setVisible(_ id: PanelModuleID, visible: Bool) {
         guard let index = items.firstIndex(where: { $0.id == id }), items[index].isVisible != visible else { return }
-        let automatic = hiddenPrimaryItemsUseDefaultPlacements && visibleItems == Self.legacy(
-            enabledWidgetIDs: Set(visibleItems.map { $0.id.rawValue }),
-            showHistory: visibleItems.contains { $0.id == .recentTasks }).visibleItems
+        let automatic = hiddenPrimaryItemsUseDefaultPlacements && hasStandardPlacement
         items[index].isVisible = visible
         // 默认排列随组件开关收拢；已定制布局和隐藏模块的原尺寸仍原样保留。
         if automatic, id != .currentTask {

@@ -50,17 +50,30 @@ final class LinkedIslandPreviewCrossProcessTests: XCTestCase {
         let process = Process()
         let input = Pipe()
         let reportURL = artifact.directory.appendingPathComponent("\(scenario.rawValue).json")
+        let readyURL = artifact.directory.appendingPathComponent("\(scenario.rawValue).ready")
         let errorsURL = artifact.directory.appendingPathComponent("\(scenario.rawValue).stderr")
         let output = try outputHandle(at: reportURL)
         let errors = try outputHandle(at: errorsURL)
         defer { try? output.close(); try? errors.close(); try? input.fileHandleForWriting.close() }
         process.executableURL = artifact.executable
+        process.arguments = [readyURL.path]
         process.environment = ["PATH": "/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory()]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
         try process.run()
         do {
+            // 冷启动辅助进程不应占用传输本身的 2.5 秒预算。
+            let startupDeadline = ProcessInfo.processInfo.systemUptime + 10
+            while !FileManager.default.fileExists(atPath: readyURL.path) {
+                guard process.isRunning else {
+                    return XCTFail("\(scenario.rawValue) 辅助进程未就绪就退出，状态 \(process.terminationStatus)")
+                }
+                guard ProcessInfo.processInfo.systemUptime < startupDeadline else {
+                    throw FixtureError.processTimedOut("启动 \(scenario.rawValue)")
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
             let parent = try peer(pid: getpid())
             let child = try peer(pid: process.processIdentifier)
             XCTAssertNotEqual(child.pid, parent.pid)
@@ -91,7 +104,9 @@ final class LinkedIslandPreviewCrossProcessTests: XCTestCase {
             try input.fileHandleForWriting.close()
             try await waitForExit(process, timeout: 4, label: scenario.rawValue)
             let errorText = String(data: try Data(contentsOf: errorsURL), encoding: .utf8) ?? ""
-            XCTAssertEqual(process.terminationStatus, 0, errorText)
+            guard process.terminationStatus == 0 else {
+                return XCTFail("\(scenario.rawValue) 辅助进程退出状态 \(process.terminationStatus) \(errorText)")
+            }
             XCTAssertFalse(process.isRunning)
             let report = try JSONDecoder().decode(Report.self, from: Data(contentsOf: reportURL))
             XCTAssertEqual(report.pid, child.pid)
@@ -309,6 +324,7 @@ final class LinkedIslandPreviewCrossProcessTests: XCTestCase {
         @MainActor
         static func main() async {
             do {
+                try Data().write(to: URL(fileURLWithPath: CommandLine.arguments[1]), options: .withoutOverwriting)
                 guard let line = readLine(), let data = line.data(using: .utf8) else { exit(2) }
                 let handshake = try JSONDecoder().decode(Handshake.self, from: data)
                 let endpointValidated = LinkedIslandPreviewTransport.Request(userInfo: handshake.request.userInfo) != nil

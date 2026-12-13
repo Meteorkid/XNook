@@ -54,6 +54,7 @@ struct ExpandedPanelView: View {
     var transitionAvailableHeight: CGFloat? = nil
     var transitionManualHeight: CGFloat? = nil
     var onMediaWindowSizeChanged: () -> Void = {}
+    var onQuickCapture: (() -> Void)? = nil
     @State private var showsFallbackInbox = false
     @State private var layoutEditor = PanelLayoutEditingSession()
     @State private var layoutSelection: PanelModuleID = .media
@@ -275,6 +276,14 @@ struct ExpandedPanelView: View {
 
     private var toolbarActions: some View {
         HStack(spacing: IslandTokens.Spacing.compact) {
+            // 优先保留导航、编辑、设置和关闭；小屏仍可右键唤出快速记录。
+            if let onQuickCapture, selectedWidget == nil, !layoutEditor.isEditing,
+               headerDisplayWidth >= max(320, deadZone.width + 280) {
+                headerButton(icon: "plus", help: L10n.quickCapture, action: onQuickCapture)
+                    .accessibilityIdentifier("panelQuickCapture")
+                    .expandedPanelDebugFrame(id: "panelQuickCapture")
+                    .disabled(transitioning)
+            }
             if showsLayoutEditorButton {
                 headerButton(icon: "rectangle.3.group", help: L10n.localized(zh: "编辑布局", en: "Edit Layout"), action: beginLayoutEditing)
                     .accessibilityIdentifier("panelLayoutBegin")
@@ -320,12 +329,10 @@ struct ExpandedPanelView: View {
                             if let currentWidget = mediaTransition == nil ? selectedWidget : .media {
                                 navigationMenu(currentWidget: currentWidget)
                                     .padding(.leading, IslandTokens.Spacing.tight)
-                                Text(currentWidget.localizedName)
-                                    .font(.system(size: IslandTokens.Font.body, weight: .medium))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .expandedPanelDebugFrame(id: "expandedPanelCompactPage-\(currentWidget.rawValue)")
-                                    .padding(.leading, IslandTokens.Spacing.tight)
+                                // 刘海侧空间有限时保留可点击的页名，返回按钮的文字位置不变。
+                                navigationMenu(currentWidget: currentWidget)
+                                    .controlSize(.small)
+                                    .padding(.leading, IslandTokens.Spacing.inline / 2)
                             }
                             navigationButtons(showsTitles: false)
                                 .padding(.leading, IslandTokens.Spacing.tight)
@@ -670,8 +677,7 @@ struct ExpandedPanelView: View {
         try? await Task.sleep(for: .milliseconds(16))
         let started = ProcessInfo.processInfo.systemUptime
         while !Task.isCancelled, var transition = mediaTransition, transition.id == id {
-            transition.progress = MediaPageTransition.easedProgress(
-                elapsed: ProcessInfo.processInfo.systemUptime - started)
+            transition.progress = MediaPageTransition.easedProgress(elapsed: cardMorph.elapsedTime(started))
             if transition.progress >= 1 {
                 finishMediaTransition()
                 return
@@ -752,7 +758,8 @@ struct ExpandedPanelView: View {
         case .notes:
             NotesWidgetView(notesManager: notesManager, isDetail: isDetail, onShowAll: { select(.notes) }, onInteractionChanged: { reportModuleInteraction(.notes, active: $0) })
         case .tray:
-            TrayWidgetView(trayManager: trayManager, isDetail: isDetail, onShowAll: { select(.tray) })
+            TrayWidgetView(trayManager: trayManager, isDetail: isDetail, onShowAll: { select(.tray) },
+                           onFileDrop: focusResources?.handleFileDrop)
         }
     }
     private func beginLayoutEditing() {
@@ -821,7 +828,8 @@ struct ExpandedPanelView: View {
             NotesWidgetView(notesManager: notesManager, isDetail: false, onShowAll: { select(.notes) },
                 onInteractionChanged: { reportModuleInteraction(.notes, active: $0) }, availableHeight: size.height)
         case .tray:
-            TrayWidgetView(trayManager: trayManager, isDetail: false, onShowAll: { select(.tray) }, availableHeight: size.height)
+            TrayWidgetView(trayManager: trayManager, isDetail: false, onShowAll: { select(.tray) },
+                           availableHeight: size.height, onFileDrop: focusResources?.handleFileDrop)
         case .currentTask, .recentTasks:
             FocusSessionView(manager: focusSessionManager, historyDisplayLimit: historyDisplayLimit,
                 trayFileCount: trayManager.files.count, onCreateLinkedNote: onCreateLinkedNote,
@@ -830,6 +838,7 @@ struct ExpandedPanelView: View {
                 onInteractionChanged: { reportModuleInteraction(id, active: $0) },
                 onLinksPresentationChanged: { reportModuleLinks(id, active: $0) },
                 section: id == .currentTask ? .currentTask : .recentTasks, availableHeight: size.height,
+                inlineTaskActions: id == .currentTask && size.width >= 480 && usesDefaultContentFit(isOverview: true),
                 resources: focusResources, pendingTasks: pendingTasks)
         }
     }
@@ -964,4 +973,5 @@ struct PanelWidgetGrid: Layout {
 final class PanelCardMorphStore: ObservableObject {
     @Published var transition: MediaPageTransition?
     let selectionRequests = PassthroughSubject<NotchContentView.WidgetType?, Never>()
+    var elapsedTime: (TimeInterval) -> TimeInterval = { ProcessInfo.processInfo.systemUptime - $0 }
 }

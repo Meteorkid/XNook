@@ -20,6 +20,9 @@ final class PanelGridNativeTests: XCTestCase {
                 for width: CGFloat in [320, 600, 800, 1000] {
                     resizeForEvidence(host, window: window, model: model, record: record, width: width)
                     XCTAssertFalse(record.isEditing)
+                    let quick = try XCTUnwrap(record.frames["panelQuickCapture"])
+                    let editor = try XCTUnwrap(record.frames["panelLayoutBegin"])
+                    XCTAssertLessThanOrEqual(quick.maxX, editor.minX)
                     try assertGeometry(record, configuration: store.configuration, size: model.size, editing: false)
                     try writeDashboardEvidence(host, record: record,
                         name: "default-\(Int(width))-\(scheme == .dark ? "dark" : "light")")
@@ -79,11 +82,28 @@ final class PanelGridNativeTests: XCTestCase {
                     widgetCount: count, selectedWidget: nil)
                 resizeForEvidence(host, window: window, model: model, record: record, width: width)
                 try assertGeometry(record, configuration: configuration, size: model.size, editing: false)
-                XCTAssertEqual(record.measurement?.layoutSignature, configuration.signature)
+                XCTAssertEqual(record.frames.keys.filter { $0.hasPrefix("expandedPanelHistoryRow-") }.count, 2,
+                               "136 pt 最近任务卡片能容纳两条记录并保留查看全部")
+                XCTAssertEqual(record.measurement?.layoutSignature,
+                               PanelGridGeometry.measurementSignature(for: configuration, fitsContent: true))
+                let current = try XCTUnwrap(record.frames["panelModule-currentTask"])
+                XCTAssertLessThan(current.height, 136)
+                if width >= 640 {
+                    let activeTitle = try XCTUnwrap(record.frames["focusSessionActiveTitle"])
+                    let details = try XCTUnwrap(record.frames["focusSessionTaskDetails"])
+                    XCTAssertLessThanOrEqual(activeTitle.maxX, details.minX)
+                    XCTAssertLessThan(current.height, 75)
+                }
                 XCTAssertEqual(fixture.defaults.data(forKey: PanelLayoutStore.storageKey), saved)
                 try writeDashboardEvidence(host, record: record, name: "dynamic-primary-\(count)")
             }
 
+            // 等高重排要在同一种高度策略中比较。显式固定后再移动组件。
+            var fixed = store.configuration
+            fixed.resize(.currentTask, columns: 12, rows: 3)
+            try store.save(fixed)
+            resizeForEvidence(host, window: window, model: model, record: record, width: 800)
+            XCTAssertEqual(record.frames["panelModule-currentTask"]?.height, 136)
             let previous = try XCTUnwrap(record.measurement)
             var reordered = store.configuration
             reordered.move(.media, column: 6, row: 0)
@@ -126,6 +146,13 @@ final class PanelGridNativeTests: XCTestCase {
                             if width < (selection == nil ? 412 : 424) { XCTAssertGreaterThanOrEqual(frame.minY, 32) }
                             else { XCTAssertLessThan(frame.minY, 32) }
                         }
+                        if selection == nil, width >= 480 {
+                            let capture = try XCTUnwrap(record.frames["panelQuickCapture"])
+                            XCTAssertFalse(capture.intersects(notch))
+                            XCTAssertLessThanOrEqual(capture.maxX, try XCTUnwrap(record.frames["panelLayoutBegin"]).minX)
+                        } else {
+                            XCTAssertNil(record.frames["panelQuickCapture"])
+                        }
                         if selection != nil {
                             XCTAssertNotNil(record.frames["panelLayoutBegin"])
                             let overview = try XCTUnwrap(record.frames["expandedPanelOverview"])
@@ -134,6 +161,9 @@ final class PanelGridNativeTests: XCTestCase {
                             XCTAssertGreaterThanOrEqual(overview.height, 28)
                             XCTAssertLessThanOrEqual(overview.maxX, settings.minX)
                             if width == 460 {
+                                let menu = try XCTUnwrap(record.frames["expandedPanelNamedNavigation-media"], language)
+                                XCTAssertLessThanOrEqual(overview.maxX, menu.minX)
+                                XCTAssertLessThanOrEqual(menu.maxX, notch.minX, language)
                                 try writeDashboardEvidence(host, record: record, name: "media-overview-header-" + language)
                             }
                         }
@@ -447,7 +477,9 @@ final class PanelGridNativeTests: XCTestCase {
         } else {
             for key in ["gridWidgetMediaControls", "gridWidgetCalendarShowAll", "gridWidgetNotesShowAll",
                         "expandedPanelTrayShowAll", "focusSessionEndTask", "focusSessionViewAllTasks"] {
-                XCTAssertNotNil(record.frames[key], key)
+                let module = try XCTUnwrap(owner(of: key), key)
+                XCTAssertEqual(record.frames[key] != nil, visibleIDs.contains(module),
+                               "\(key) 必须随 \(module.rawValue) 一起显示或隐藏")
             }
         }
     }
@@ -586,7 +618,8 @@ private struct PanelGridNativeSurface: View {
             onInteractionChanged: { _ in }, onLinksPresentationChanged: { _ in },
             onSettings: {}, onClose: { record.windowClosed = true }, onMeasurement: { record.measurement = $0 },
             deadZone: model.deadZone, layoutStore: store, editRequest: model.editRequest,
-            onEditRequestHandled: { model.editRequest = 0 }, onEditingChanged: { record.isEditing = $0 })
+            onEditRequestHandled: { model.editRequest = 0 }, onEditingChanged: { record.isEditing = $0 },
+            onQuickCapture: {})
             .frame(width: model.width, height: model.height)
             .background(IslandStyle.surface(for: scheme))
             .environment(\.colorScheme, scheme)

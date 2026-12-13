@@ -5,6 +5,21 @@ import XCTest
 
 @MainActor
 final class NotchWindowHandoffTests: XCTestCase {
+    func testHostLookupPrefersCurrentOwnerAndIgnoresClosedOrTornDownWindows() throws {
+        let old = try makeFixture()
+        let current = try makeFixture()
+        defer { old.close(); current.close() }
+        let windows = [old.window, current.window]
+        XCTAssertFalse(current.window.isVisible)
+        XCTAssertTrue(NotchWindow.contentHost(owner: current.window, cached: old.window, windows: windows) === current.window)
+        old.window.close()
+        XCTAssertTrue(NotchWindow.contentHost(owner: nil, cached: old.window, windows: windows) === current.window)
+        old.window.tearDown()
+        XCTAssertTrue(NotchWindow.contentHost(owner: old.window, cached: nil, windows: windows) === current.window)
+        current.window.tearDown()
+        XCTAssertNil(NotchWindow.contentHost(owner: nil, cached: current.window, windows: windows))
+    }
+
     func testPanelRevealSurvivesMissingHostAndIsConsumedOnlyOnce() throws {
         let fixture = try makeFixture()
         defer { fixture.close() }

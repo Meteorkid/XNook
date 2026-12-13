@@ -137,6 +137,12 @@ final class NotesManager {
         _ = createNote(title: L10n.notesUntitled, content: "", isMarkdown: true)
     }
 
+    /// 快速记录不切换编辑器。新笔记与已有内存草稿一起写入，失败时由录入框保留内容。
+    func captureNote(title: String, content: String) -> Bool {
+        let note = Note(title: title, content: content, isMarkdown: false)
+        return persist(adding: note)
+    }
+
     func saveNote(_ note: Note) {
         updateNoteInMemory(note)
         flushPendingChanges()
@@ -343,21 +349,24 @@ final class NotesManager {
     }
 
     @discardableResult
-    private func persist() -> Bool {
+    private func persist(adding note: Note? = nil) -> Bool {
         guard !loadFailed else { return false }
-        guard hasPendingChanges else { return true }
+        guard hasPendingChanges || note != nil else { return true }
+        let candidate = note.map { [$0] + notes } ?? notes
         do {
-            let data = try JSONEncoder().encode(notes)
+            let data = try JSONEncoder().encode(candidate)
             try FileManager.default.createDirectory(
                 at: notesStorageURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
             try writeData(data, notesStorageURL)
+            if note != nil { notes = candidate }
             hasPendingChanges = false
             storageErrorMessage = nil
             return true
         } catch {
-            storageErrorMessage = L10n.notesSaveFailed
+            // 快记候选项仍在录入框，没有编辑器草稿时由录入框独立提示重试。
+            if hasPendingChanges { storageErrorMessage = L10n.notesSaveFailed }
             return false
         }
     }

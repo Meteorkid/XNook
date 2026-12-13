@@ -106,6 +106,10 @@ final class PanelSizingSettingsTests: XCTestCase {
                     defaults.set(true, forKey: "reduceMotion")
                     defaults.set(mode.rawValue, forKey: "panelHeightMode")
                     defaults.set(320.0, forKey: "panelBaseHeight")
+                    defaults.set(800.0, forKey: "panelWidth")
+                    var screenLimit = CGSize(width: 640, height: 240)
+                    let island = NotchWindow(defaults: defaults, markVisible: {}, onExplicitShow: {})
+                    defer { island.tearDown() }
                     let search = SettingsSearchState()
                     let permissions = SettingsPermissions(readCalendar: { .notDetermined }, readLoginItems: { .notRegistered })
                     let receiver = ClaudeCompletionReceiver(deliver: { _ in XCTFail("设置预览不得接入事件") })
@@ -114,7 +118,8 @@ final class PanelSizingSettingsTests: XCTestCase {
                     let updates = UpdateManager(fetchReleaseData: { XCTFail("设置预览不得联网"); throw URLError(.notConnectedToInternet) })
                     let geometry = PanelSizingGeometryRecord()
                     let host = NSHostingView(rootView: SettingsView(layoutDefaults: defaults, search: search,
-                        permissions: permissions, claudeReceiver: receiver, globalPanelShortcut: shortcut)
+                        permissions: permissions, claudeReceiver: receiver, globalPanelShortcut: shortcut,
+                        readPanelSizeLimit: { screenLimit })
                         .environment(theme).environment(updates).defaultAppStorage(defaults)
                         .environment(\.colorScheme, scheme).frame(width: 560, height: 620)
                         .coordinateSpace(name: "expandedPanelDebugGeometry")
@@ -137,20 +142,34 @@ final class PanelSizingSettingsTests: XCTestCase {
                     search.navigate(to: try XCTUnwrap(SettingsSearchEntry.all.first { $0.id == "panelHeightMode" }))
                     settle(host)
                     let viewport = try XCTUnwrap(geometry.frames["settingsViewport"])
-                    for id in ["setting-panelHeightMode", "setting-panelBaseHeight", "settingsPanelHeightStatus"] {
+                    for id in ["setting-panelHeightMode", "setting-panelBaseHeight", "settingsPanelHeightStatus", "settingsPanelScreenLimit"] {
                         let frame = try XCTUnwrap(geometry.frames[id], id)
                         XCTAssertGreaterThan(frame.height, 0)
                         XCTAssertGreaterThanOrEqual(frame.minY, viewport.minY - 1, id)
                         XCTAssertLessThanOrEqual(frame.maxY, viewport.maxY + 1, id)
                     }
                     XCTAssertEqual(defaults.string(forKey: "panelHeightMode"), mode.rawValue)
-                    XCTAssertEqual(defaults.double(forKey: "panelBaseHeight"), 320)
+                    XCTAssertEqual(defaults.double(forKey: "panelBaseHeight"), 320, "小屏打开设置不能覆盖高度上限")
+                    XCTAssertEqual(defaults.double(forKey: "panelWidth"), 800, "小屏打开设置不能覆盖宽度偏好")
                     XCTAssertFalse(window.isVisible)
                     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                     host.cacheDisplay(in: host.bounds, to: bitmap)
                     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                     let name = "panel-height-\(mode.rawValue)-\(language)-\(scheme == .dark ? "dark" : "light").png"
                     try png.write(to: output.appendingPathComponent(name), options: .atomic)
+                    // 仅高度不足时，自动模式不受闲置的手动上限影响。
+                    for (limit, showsHint, event) in [
+                        (CGSize(width: 1440, height: 800), false, NSApplication.didChangeScreenParametersNotification),
+                        (CGSize(width: 1200, height: 240), mode == .limited, NSWindow.didChangeScreenNotification),
+                        (CGSize(width: 640, height: 800), true, NSWindow.didChangeScreenNotification)
+                    ] {
+                        screenLimit = limit
+                        NotificationCenter.default.post(name: event, object: event == NSWindow.didChangeScreenNotification ? island : nil)
+                        settle(host)
+                        XCTAssertEqual(geometry.frames["settingsPanelScreenLimit"] != nil, showsHint, "\(limit) \(mode)")
+                        XCTAssertEqual(defaults.double(forKey: "panelBaseHeight"), 320)
+                        XCTAssertEqual(defaults.double(forKey: "panelWidth"), 800)
+                    }
                 }
             }
         }

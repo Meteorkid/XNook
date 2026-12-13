@@ -370,7 +370,8 @@ final class PanelLayoutConfigurationTests: XCTestCase {
         XCTAssertNil(object["fitsContent"])
         var fixed = decoded
         fixed.fitsContent = false
-        XCTAssertEqual(fixed.signature, signature)
+        XCTAssertEqual(fixed.signature, signature + "|fitsContent=0")
+        XCTAssertNotEqual(fixed.signature, decoded.signature, "手动固定与旧版自动识别不能共用测量缓存")
         var fitting = decoded
         fitting.fitsContent = true
         XCTAssertEqual(fitting.signature, signature + "|fitsContent=1")

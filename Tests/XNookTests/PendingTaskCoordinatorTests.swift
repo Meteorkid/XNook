@@ -3,6 +3,98 @@ import XCTest
 
 @MainActor
 final class PendingTaskCoordinatorTests: XCTestCase {
+    func testUndoRestoresOriginalTasksInOrderWithoutReplacingNewCaptures() async throws {
+        let fixture = try WorkflowFixture()
+        let inbox = fixture.coordinator
+        await inbox.prepare()
+        let first = try await fixture.pending.add(title: "写报告")
+        let second = try await fixture.pending.add(title: "写报告")
+        let third = try await fixture.pending.add(title: "复核")
+        await inbox.remove(id: second.id)
+        await inbox.remove(id: first.id)
+        let new = try await fixture.pending.add(title: "新增")
+        XCTAssertEqual(fixture.pending.lastRemovedTask, first)
+        await inbox.undoRemoval()
+        XCTAssertEqual(inbox.visibleTasks, [first, third, new])
+        await inbox.undoRemoval()
+        XCTAssertEqual(inbox.visibleTasks, [first, second, third, new])
+        XCTAssertNil(fixture.pending.lastRemovedTask)
+        let restored = fixture.restoredCoordinator()
+        await restored.prepare()
+        XCTAssertEqual(restored.visibleTasks, inbox.visibleTasks)
+        XCTAssertNil(restored.pending.lastRemovedTask)
+        XCTAssertNil(fixture.focus.activeSession)
+    }
+
+    func testReimportAndStartedTasksCannotBeResurrectedByUndo() async throws {
+        let fixture = try WorkflowFixture()
+        let inbox = fixture.coordinator
+        await inbox.prepare()
+        let task = try await fixture.pending.add(title: "旧标题")
+        await inbox.remove(id: task.id)
+        await inbox.importTasks(data: try importData(task))
+        XCTAssertNil(fixture.pending.lastRemovedTask)
+        await inbox.undoRemoval()
+        XCTAssertEqual(inbox.visibleTasks.map(\.title), ["Changed title"])
+        await inbox.remove(id: task.id)
+        _ = fixture.focus.startPendingTask(id: task.id, title: task.title)
+        await inbox.undoRemoval()
+        XCTAssertNil(fixture.pending.lastRemovedTask)
+        XCTAssertTrue(inbox.visibleTasks.isEmpty)
+        XCTAssertEqual(fixture.focus.activeSession?.id, task.id)
+    }
+
+    func testFullUndoHistoryEvictsOnlyOnConfirmedDelete() async throws {
+        for mode in [WorkflowMemory.Mode.before, .after] {
+            let fixture = try WorkflowFixture()
+            let inbox = fixture.coordinator
+            await inbox.prepare()
+            var originals: [PendingTask] = []
+            for index in 0...10 { originals.append(try await fixture.pending.add(title: "Task \(index)")) }
+            for task in originals.prefix(10) { await inbox.remove(id: task.id) }
+            await fixture.memory.setMode(mode)
+            await inbox.remove(id: originals[10].id)
+            await fixture.memory.setMode(.normal)
+            await inbox.retryStorage()
+            let deletionReachedDisk = inbox.visibleTasks.isEmpty
+            for _ in 0..<10 {
+                let restored = await inbox.undoRemoval()
+                XCTAssertTrue(restored)
+            }
+            XCTAssertNil(fixture.pending.lastRemovedTask)
+            XCTAssertEqual(inbox.visibleTasks, deletionReachedDisk ? Array(originals.dropFirst()) : originals)
+        }
+    }
+
+    func testUndoSurvivesUnconfirmedWritesWithoutDuplicatingAfterReload() async throws {
+        for mode in [WorkflowMemory.Mode.before, .after] {
+            let fixture = try WorkflowFixture()
+            let inbox = fixture.coordinator
+            await inbox.prepare()
+            let task = try await fixture.pending.add(title: "保留原件")
+            await fixture.memory.setMode(mode)
+            await inbox.remove(id: task.id)
+            XCTAssertTrue(inbox.hasStorageIssue)
+            XCTAssertNil(fixture.pending.lastRemovedTask)
+            await fixture.memory.setMode(.normal)
+            await inbox.retryStorage()
+            if !inbox.visibleTasks.isEmpty {
+                XCTAssertNil(fixture.pending.lastRemovedTask)
+                await inbox.remove(id: task.id)
+            }
+            XCTAssertEqual(fixture.pending.lastRemovedTask, task)
+            await fixture.memory.setMode(mode)
+            let saved = await inbox.undoRemoval()
+            XCTAssertFalse(saved)
+            XCTAssertTrue(inbox.visibleTasks.isEmpty)
+            await fixture.memory.setMode(.normal)
+            await inbox.retryStorage()
+            await inbox.undoRemoval()
+            XCTAssertEqual(inbox.visibleTasks, [task])
+            XCTAssertNil(fixture.pending.lastRemovedTask)
+        }
+    }
+
     func testRestartClearsConfirmedReceiptAndLateStartStillSucceedsIdempotently() async throws {
         let fixture = try WorkflowFixture()
         await fixture.coordinator.prepare()

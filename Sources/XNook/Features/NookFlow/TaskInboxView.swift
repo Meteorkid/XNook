@@ -5,6 +5,7 @@ struct TaskInboxView: View {
     var coordinator: PendingTaskCoordinator
     let onClose: () -> Void
     @State private var draft = ""
+    @State private var unconfirmedDraft: (id: UUID, text: String)?
     @State private var showsImporter = false
     @State private var showsImportResults = false
     @State private var isReadingImport = false
@@ -43,6 +44,18 @@ struct TaskInboxView: View {
                 }
                 .disabled(busy || coordinator.hasStorageIssue)
                 Spacer()
+                if let removed = coordinator.pending.lastRemovedTask {
+                    Button {
+                        Task { await coordinator.undoRemoval() }
+                    } label: {
+                        Label(L10n.localized(zh: "撤销删除", en: "Undo"), systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(busy || coordinator.hasStorageIssue)
+                    .help(removed.title)
+                    .accessibilityHint(removed.title)
+                    .accessibilityIdentifier("inboxUndoRemoval")
+                    .expandedPanelDebugFrame(id: "inboxUndoRemoval")
+                }
                 if busy { ProgressView().controlSize(.small) }
                 if coordinator.needsRecovery {
                     Button(L10n.inboxRecovery) { Task { await coordinator.retryStorage() } }
@@ -73,6 +86,11 @@ struct TaskInboxView: View {
         }
         .padding(16)
         .frame(width: 400, height: 420)
+        .onChange(of: coordinator.pending.storageError) { _, error in
+            guard error == nil, let unconfirmedDraft else { return }
+            if coordinator.confirmedAddition(id: unconfirmedDraft.id), draft == unconfirmedDraft.text { draft = "" }
+            self.unconfirmedDraft = nil
+        }
         .task {
             await coordinator.prepare()
             isInputFocused = true
@@ -145,10 +163,15 @@ struct TaskInboxView: View {
     }
 
     private func addDraft() {
-        guard !busy else { return }
+        guard !busy, (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
         let submitted = draft
         Task {
-            if await coordinator.add(title: submitted), draft == submitted { draft = "" }
+            if await coordinator.add(title: submitted) {
+                if draft == submitted { draft = "" }
+                isInputFocused = true
+            } else if let id = coordinator.pending.unconfirmedAdditionID {
+                unconfirmedDraft = (id, submitted)
+            }
         }
     }
 

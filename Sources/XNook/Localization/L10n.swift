@@ -199,7 +199,7 @@ enum L10n {
     static var islandBackgroundStyleDesc: String { localized(
         zh: "可独立选择纯黑、浅色或液态玻璃；不会改变设置窗口的外观。",
         en: "Choose black, light or Liquid Glass independently of the settings window.") }
-    static var backgroundSolid: String { localized(zh: "跟随外观", en: "Follow appearance") }
+    static var backgroundSolid: String { localized(zh: "跟随外观", en: "Match app") }
     static var backgroundBlack: String { localized(zh: "纯黑", en: "Pure black") }
     static var backgroundGlass: String { localized(zh: "液态玻璃", en: "Liquid Glass") }
     static var backgroundFollowDescription: String { localized(
@@ -515,7 +515,7 @@ enum L10n {
     static var dropFilesHere: String { localized(zh: "将文件拖放到此处", en: "Drop files here") }
 
     static func fileCount(_ count: Int) -> String {
-        localized(zh: "\(count) 个文件", en: "\(count) files")
+        localized(zh: "\(count) 个文件", en: count == 1 ? "1 file" : "\(count) files")
     }
 
     static func showAllFiles(_ remaining: Int) -> String {

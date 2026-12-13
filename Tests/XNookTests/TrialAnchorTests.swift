@@ -1,7 +1,5 @@
 import XCTest
-import CryptoKit
 @testable import XNook
-import XNookLicenseCore
 
 /// 试用锚点测试。
 ///

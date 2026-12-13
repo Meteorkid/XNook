@@ -16,6 +16,10 @@ final class PendingTaskManager {
     private(set) var storageError: PendingTaskError?
     private(set) var isLoading = true
     private(set) var isSaving = false
+    private var removals = RemovalHistory<PendingTask>()
+    @ObservationIgnored private var unconfirmedRemovals: RemovalHistory<PendingTask>?
+    @ObservationIgnored private(set) var unconfirmedAdditionID: UUID?
+    var lastRemovedTask: PendingTask? { storageError == nil ? removals.latest : nil }
 
     private let storageURL: URL
     private let readData: ReadData
@@ -69,15 +73,42 @@ final class PendingTaskManager {
             title: title.trimmingCharacters(in: .whitespacesAndNewlines), createdAt: now()
         )
         try task.validate()
-        try await persist(items + [task])
-        return task
+        do {
+            try await persist(items + [task])
+            return task
+        } catch {
+            unconfirmedAdditionID = task.id
+            throw error
+        }
     }
 
     func remove(id: UUID) async throws {
         try requireWritable()
-        guard let task = items.first(where: { $0.id == id }) else { throw PendingTaskError.taskNotFound }
-        guard task.state == .pending else { throw PendingTaskError.handoffRequiresReconciliation }
-        try await persist(items.filter { $0.id != id })
+        guard let index = items.firstIndex(where: { $0.id == id }) else { throw PendingTaskError.taskNotFound }
+        guard items[index].state == .pending else { throw PendingTaskError.handoffRequiresReconciliation }
+        var proposed = removals
+        proposed.record(at: index, in: items)
+        var candidate = items
+        candidate.remove(at: index)
+        do {
+            try await persist(candidate)
+            removals = proposed
+        } catch {
+            // 先保留候选栈。写入前失败不能挤掉第十条，写入后失败则由重读确认。
+            unconfirmedRemovals = proposed
+            throw error
+        }
+    }
+
+    func undoRemoval(knownStartedIDs: Set<UUID>) async throws {
+        try requireWritable()
+        guard let task = removals.latest else { throw PendingTaskError.taskNotFound }
+        guard !knownStartedIDs.contains(task.id), let candidate = removals.restoringLatest(in: items) else {
+            removals.discard([task.id])
+            throw PendingTaskError.duplicateStoredID
+        }
+        try await persist(candidate)
+        removals.discard([task.id])
     }
 
     func markHandoff(id: UUID) async throws {
@@ -91,6 +122,7 @@ final class PendingTaskManager {
 
     func reconcileHandoffs(knownStartedIDs: Set<UUID>) async throws {
         try requireWritable()
+        removals.discard(knownStartedIDs)
         guard items.contains(where: { $0.state == .handoff }) else { return }
         let candidate = items.compactMap { task -> PendingTask? in
             guard task.state == .handoff else { return task }
@@ -141,6 +173,7 @@ final class PendingTaskManager {
             results.append(ImportItemResult(index: index, title: entry.title, outcome: outcome))
         }
         if candidate != items { try await persist(candidate) }
+        removals.discard(knownIDs)
         return results
     }
 
@@ -182,6 +215,13 @@ final class PendingTaskManager {
                 return store.items
             }.value
             items = loaded
+            unconfirmedAdditionID = nil
+            if let proposed = unconfirmedRemovals, let removed = proposed.latest,
+               !loaded.contains(where: { $0.id == removed.id }) {
+                removals = proposed
+            }
+            unconfirmedRemovals = nil
+            if removals.latest != nil { removals.discard(Set(loaded.map(\.id))) }
             storageError = nil
             return true
         } catch {

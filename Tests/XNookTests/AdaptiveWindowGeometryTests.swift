@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class AdaptiveWindowGeometryTests: XCTestCase {
+    func testScreenlessExpansionAndCollapseKeepTheTopCenter() {
+        let pill = CGRect(x: -1570, y: 483, width: 180, height: 36)
+        let expanded = NotchWindow.fallbackFrame(width: 636, height: 332, anchoredTo: pill)
+        XCTAssertEqual(expanded.midX, pill.midX)
+        XCTAssertEqual(expanded.maxY, pill.maxY)
+        XCTAssertEqual(expanded.size, CGSize(width: 636, height: 332))
+        XCTAssertEqual(NotchWindow.fallbackFrame(width: 180, height: 36, anchoredTo: expanded), pill)
+        let initial = NotchWindow.fallbackFrame(width: .infinity, height: .nan)
+        XCTAssertEqual(initial.origin, .zero)
+        XCTAssertEqual(initial.width, 1)
+        XCTAssertGreaterThanOrEqual(initial.height, 32)
+    }
+
     func testExpandedWindowFitsVisibleWidthAndRetainsTopExtension() {
         let screen = CGRect(x: -1440, y: 300, width: 1440, height: 900)
         let visible = CGRect(x: -1380, y: 350, width: 1380, height: 826)

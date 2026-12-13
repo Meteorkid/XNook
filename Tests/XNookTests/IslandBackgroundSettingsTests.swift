@@ -225,6 +225,7 @@ final class IslandBackgroundSettingsTests: XCTestCase {
         let presets = try XCTUnwrap(frames["backgroundPresets"])
         let status = try XCTUnwrap(frames["backgroundStatus"])
         XCTAssertEqual(root.width, 484, accuracy: 0.5)
+        assertContained(root, in: preview.host.bounds, identifier: "backgroundSettingsRoot")
         assertContained(presets, in: root, identifier: "backgroundPresets")
         assertContained(status, in: root, identifier: "backgroundStatus")
         XCTAssertLessThanOrEqual(presets.maxY, status.minY)

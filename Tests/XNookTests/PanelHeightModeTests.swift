@@ -55,10 +55,12 @@ final class PanelHeightModeTests: XCTestCase {
         XCTAssertEqual(PanelHeightMode.resolved(storedValue: raw,
             legacyAutomaticallyFit: defaults.bool(forKey: "panelAutoSize")), .limited)
         let store = PanelLayoutStore(defaults: defaults)
+        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit:
+            PanelHeightMode.fitsDefaultContent(storedValue: raw, legacyAutomaticallyFit: false)))
         for mode in PanelHeightMode.allCases {
-            XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit:
+            XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit:
                 PanelHeightMode.fitsDefaultContent(storedValue: mode.rawValue, legacyAutomaticallyFit: false)),
-                "显式高度模式不应收拢已经保存的组件网格")
+                "旧标准布局可按内容收紧，自定义高度仍作为窗口上限")
         }
         XCTAssertEqual(defaults.string(forKey: "panelHeightMode"), "")
         XCTAssertNil(defaults.persistentDomain(forName: suite)?["panelHeightMode"])

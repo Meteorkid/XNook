@@ -7,6 +7,7 @@ struct TrayWidgetView: View {
     var isDetail = false
     var onShowAll: (() -> Void)?
     var availableHeight: CGFloat? = nil
+    var onFileDrop: (([NSItemProvider]) -> Bool)? = nil
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("reduceMotion") private var reduceMotion = false
     @State private var showAllFiles = false
@@ -30,16 +31,8 @@ struct TrayWidgetView: View {
     }
 
     private var statusMessage: String? {
-        switch trayManager.issue {
-        case .readFailed: return L10n.trayReadFailed
-        case .saveFailed: return L10n.traySaveFailed
-        case .bookmarkCreationFailed: return L10n.trayBookmarkFailed
-        case .fileUnavailable: return L10n.trayFileUnavailable
-        case nil:
-            return trayManager.unavailableFileCount > 0
-                ? L10n.unavailableTrayFiles(trayManager.unavailableFileCount)
-                : nil
-        }
+        trayManager.issue?.message ?? (trayManager.unavailableFileCount > 0
+            ? L10n.unavailableTrayFiles(trayManager.unavailableFileCount) : nil)
     }
 
     var body: some View {
@@ -51,10 +44,35 @@ struct TrayWidgetView: View {
                     .foregroundColor(.green)
                 Text(L10n.widgetTray)
                     .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(2)
+                    .expandedPanelDebugFrame(id: "trayHeaderTitle")
                 Spacer(minLength: 4)
-                Text(L10n.fileCount(trayManager.files.count + trayManager.unavailableFileCount))
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                if let removed = trayManager.lastRemovedFile {
+                    let undo = L10n.localized(zh: "撤销移除", en: "Undo")
+                    ViewThatFits(in: .horizontal) {
+                        fileCount.fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    Button { withAnimation(motion) { _ = trayManager.undoRemoval() } } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label(undo, systemImage: "arrow.uturn.backward").fixedSize()
+                            Image(systemName: "arrow.uturn.backward")
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(minWidth: 24, minHeight: 24)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(1)
+                    .help(undo + " · " + removed.name)
+                    .accessibilityLabel(undo + " · " + removed.name)
+                    .accessibilityIdentifier("trayUndoRemoval")
+                    .expandedPanelDebugFrame(id: "trayUndoRemoval")
+                } else {
+                    fileCount
+                }
             }
             .frame(minHeight: 24)
 
@@ -111,13 +129,19 @@ struct TrayWidgetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onDrop(of: [.fileURL], isTargeted: $trayManager.isDropTargeted) { providers in
-            trayManager.handleDrop(providers)
+            onFileDrop?(providers) ?? trayManager.handleDrop(providers)
         }
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(trayManager.isDropTargeted ? Color.green.opacity(0.6) : Color.clear, lineWidth: 2)
                 .allowsHitTesting(false)
         )
+    }
+
+    private var fileCount: some View {
+        Text(L10n.fileCount(trayManager.files.count + trayManager.unavailableFileCount))
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
     }
 
     private var fileList: some View {

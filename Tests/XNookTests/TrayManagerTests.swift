@@ -19,6 +19,80 @@ final class TrayManagerTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
     }
 
+    func testUndoRestoresOriginalFileIdentityOrderAndOfflineBookmarks() throws {
+        let offline = Record(bookmark: "offline")
+        let first = Record(bookmark: "same")
+        let second = Record(bookmark: "same")
+        let third = Record(bookmark: "third")
+        try write([offline, first, second, third])
+        let manager = makeManager()
+        let original = manager.files
+        manager.removeFile(original[1])
+        manager.removeFile(original[0])
+        manager.addFile(from: directory.appendingPathComponent("new.txt"))
+        XCTAssertTrue(manager.undoRemoval())
+        XCTAssertEqual(manager.lastRemovedFile?.id, second.id)
+        XCTAssertTrue(manager.undoRemoval())
+        XCTAssertFalse(manager.undoRemoval())
+        XCTAssertEqual(Array(try read().prefix(4)), [offline, first, second, third])
+        XCTAssertEqual(manager.files.last?.name, "new.txt")
+        XCTAssertEqual(manager.unavailableFileCount, 1)
+        XCTAssertEqual(makeManager().files.map(\.id), manager.files.map(\.id))
+    }
+
+    func testFailedRemovalOrUndoCanBeRetriedWithoutChangingTheOriginalFile() throws {
+        var fail = true
+        let original = Record(bookmark: "available")
+        try write([original])
+        let manager = makeManager { data, url in
+            guard !fail else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: url, options: .atomic)
+        }
+        let file = try XCTUnwrap(manager.files.first)
+        manager.removeFile(file)
+        XCTAssertNil(manager.lastRemovedFile)
+        XCTAssertEqual(try read(), [original])
+        fail = false
+        manager.removeFile(file)
+        fail = true
+        XCTAssertFalse(manager.undoRemoval())
+        XCTAssertTrue(manager.files.isEmpty)
+        XCTAssertEqual(manager.lastRemovedFile?.id, file.id)
+        XCTAssertEqual(try read(), [])
+        fail = false
+        XCTAssertTrue(manager.undoRemoval())
+        XCTAssertEqual(try read(), [original])
+    }
+
+    func testRemovalHistoryIsBoundedAndReconcilesReloadedRecords() throws {
+        let originals = (0..<11).map { Record(bookmark: "item-\($0)") }
+        try write(originals)
+        let manager = makeManager()
+        for file in manager.files { manager.removeFile(file) }
+        for _ in 0..<10 { XCTAssertTrue(manager.undoRemoval()) }
+        XCTAssertFalse(manager.undoRemoval())
+        XCTAssertEqual(try read(), Array(originals.dropFirst()))
+        manager.removeFile(try XCTUnwrap(manager.files.first))
+        try write(originals)
+        manager.loadFiles()
+        XCTAssertFalse(manager.undoRemoval())
+        XCTAssertEqual(try read(), originals)
+    }
+
+    func testTrayConfirmsExactBytesIfWriterReportsFailureAfterWriting() throws {
+        let manager = makeManager { data, url in
+            try data.write(to: url, options: .atomic)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        XCTAssertTrue(manager.addFiles(from: [directory.appendingPathComponent("one.txt")]))
+        let file = try XCTUnwrap(manager.files.first)
+        manager.removeFile(file)
+        XCTAssertTrue(manager.files.isEmpty)
+        XCTAssertTrue(manager.undoRemoval())
+        XCTAssertEqual(try read().map(\.id), [file.id])
+        XCTAssertNil(manager.issue)
+    }
+
     func testUnavailableRecordSurvivesAddingAndRemovingAnotherFile() throws {
         let unavailable = Record(bookmark: "offline")
         let available = Record(bookmark: "available")

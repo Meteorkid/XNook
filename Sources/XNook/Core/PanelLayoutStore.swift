@@ -10,13 +10,14 @@ final class PanelLayoutStore {
     private(set) var configuration: PanelLayoutConfiguration
     private(set) var loadError: String?
     private(set) var hasSavedConfiguration = false
+    private var savedLayoutFitsContent = false
 
     var canEdit: Bool { loadError == nil }
 
     func shouldFitDefaultContent(
         automaticallyFit: Bool, isEditing: Bool = false, isOverview: Bool = true
     ) -> Bool {
-        automaticallyFit && (!hasSavedConfiguration || configuration.fitsContent == true)
+        automaticallyFit && (!hasSavedConfiguration || savedLayoutFitsContent)
             && loadError == nil && !isEditing && isOverview
     }
 
@@ -48,7 +49,7 @@ final class PanelLayoutStore {
             }
             let decoded = try JSONDecoder().decode(PanelLayoutConfiguration.self, from: data)
             try decoded.validate()
-            configuration = decoded
+            useSavedLayout(decoded)
             loadError = nil
         } catch {
             loadError = (error as? PanelLayoutError ?? .unreadableStorage).localizedDescription
@@ -82,9 +83,15 @@ final class PanelLayoutStore {
         try configuration.validate()
         let data = try JSONEncoder().encode(configuration)
         defaults.set(data, forKey: Self.storageKey)
-        self.configuration = configuration
-        hasSavedConfiguration = true
+        useSavedLayout(configuration)
         loadError = nil
+    }
+
+    private func useSavedLayout(_ layout: PanelLayoutConfiguration) {
+        // 仅在读入或保存时识别旧布局，动画每帧只读结果。
+        savedLayoutFitsContent = layout.fitsContent ?? layout.hasStandardPlacement
+        configuration = layout
+        hasSavedConfiguration = true
     }
 
     private struct VersionHeader: Decodable {

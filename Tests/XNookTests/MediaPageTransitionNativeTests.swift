@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Observation
 import SwiftUI
 import XCTest
@@ -21,6 +22,13 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         let preview = try MediaPageTransitionPreview(reduceMotion: false, mediaWidth: mediaWidth)
         defer { preview.close() }
 
+        // 几何截图只在中点停留，避免繁忙的离屏宿主在两次布局之间越过采样区间。
+        // 目标页测量、封面生成和超时仍走真实流程，另用系统时钟独立检查连续播放。
+        let elapsed = preview.store.elapsedTime
+        var holdMidpoint = true
+        preview.store.elapsedTime = { start in
+            holdMidpoint ? min(elapsed(start), IslandMotion.mediaHeroDuration / 2) : elapsed(start)
+        }
         try await preview.waitFor("概览封面完成布局") {
             preview.frames["mediaWidgetArtwork"] != nil
         }
@@ -38,6 +46,7 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         preview.store.selectionRequests.send(.media)
         XCTAssertEqual(preview.store.transition?.id, forward.id, "重复点击不应重新起跳")
         let movingForward = try await preview.captureMovingFrame(named: "forward")
+        holdMidpoint = false
         XCTAssertGreaterThan(movingForward.displayedSize.width, mediaWidth)
         XCTAssertLessThan(movingForward.displayedSize.width, MediaPageTransitionPreview.overviewWidth)
         XCTAssertNil(preview.model.selected)
@@ -59,10 +68,12 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         try preview.assertNeutralHeader()
         try preview.saveFrame(named: "detail-landed")
 
+        holdMidpoint = true
         preview.store.selectionRequests.send(nil)
         try await preview.waitFor("反向媒体转场") { preview.store.transition?.toDetail == false }
         XCTAssertEqual(preview.model.selected, .media, "反向落位前详情仍应保持为当前页")
         let movingBackward = try await preview.captureMovingFrame(named: "reverse")
+        holdMidpoint = false
         let reverseArtwork = try XCTUnwrap(movingBackward.artwork)
         assertSameRect(reverseArtwork.frame(progress: 0, panelWidth: detailBody.width)
             .offsetBy(dx: detailBody.minX, dy: detailBody.minY), detailArtwork)
@@ -79,6 +90,32 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         try preview.assertNeutralHeader()
         try preview.saveFrame(named: "overview-returned")
         XCTAssertFalse(preview.window.isVisible)
+    }
+
+    func testArtworkTransitionRunsBothDirectionsOnSystemClock() async throws {
+        try requireNativeRendering()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            throw XCTSkip("系统已启用减少动态效果，改由无动画用例验证")
+        }
+        for width in [CGFloat(460), 240] {
+            let preview = try MediaPageTransitionPreview(reduceMotion: false, mediaWidth: width)
+            defer { preview.close() }
+            try await preview.waitFor("概览封面完成布局") { preview.frames["mediaWidgetArtwork"] != nil }
+            for toDetail in [true, false] {
+                var animated = false
+                let observation = preview.store.$transition.sink { transition in
+                    if let transition, transition.toDetail == toDetail, transition.artwork != nil,
+                       transition.progress > 0, transition.progress < 1 { animated = true }
+                }
+                defer { observation.cancel() }
+                preview.store.selectionRequests.send(toDetail ? .media : nil)
+                try await preview.waitFor("系统时钟下媒体转场落位") {
+                    (preview.model.selected == .media) == toDetail && preview.store.transition == nil
+                        && (preview.frames["mediaWidgetProgress"] != nil) == toDetail
+                }
+                XCTAssertTrue(animated, "必须经过封面转场而非跳转到终点，宽度 \(width)，进入详情 \(toDetail)")
+            }
+        }
     }
 
     func testReduceMotionNavigatesWithoutStagingMedia() async throws {
@@ -125,8 +162,8 @@ final class MediaPageTransitionNativeTests: XCTestCase {
         let notch = CGRect(x: header.midX - deadZone.width / 2, y: header.minY,
                            width: deadZone.width, height: deadZone.height)
         let back = try XCTUnwrap(preview.frames["expandedPanelOverview"], "紧凑导航须保留独立返回入口")
-        let mediaTitle = try XCTUnwrap(preview.frames["expandedPanelNamedNavigation-media"]
-            ?? preview.frames["expandedPanelCompactPage-media"], "紧凑导航须显示媒体页名称")
+        let mediaTitle = try XCTUnwrap(preview.frames["expandedPanelNamedNavigation-media"],
+            "紧凑导航须保留带媒体页名称的菜单")
         let settings = try XCTUnwrap(preview.frames["expandedPanelSettings"])
         let close = try XCTUnwrap(preview.frames["expandedPanelClose"])
         XCTAssertLessThan(back.midX, header.midX)
@@ -315,7 +352,8 @@ private final class MediaPageTransitionPreview {
     func captureMovingFrame(named name: String) async throws -> MediaPageTransition {
         try await waitFor("\(name) 封面和面板移动到中段") {
             guard let transition = store.transition else { return false }
-            return transition.artwork != nil && transition.progress > 0.25 && transition.progress < 0.75
+            return transition.artwork != nil && abs(transition.progress - 0.5) < 0.001
+                && abs((frames["expandedPanelHeader"]?.width ?? 0) - transition.displayedSize.width) < 1
                 && frames["mediaTransitionArtwork"] != nil
         }
         let moving = try XCTUnwrap(store.transition)

@@ -3,6 +3,117 @@ import XCTest
 
 @MainActor
 final class FocusResourceCoordinatorTests: XCTestCase {
+    func testDropWithoutActiveTaskUsesTrayWithoutAsking() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let resources = fixture.resources()
+        XCTAssertFalse(resources.handleFileDrop([]))
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["first", "second"])))
+        XCTAssertNil(resources.fileDrop)
+        for _ in 0..<300 where fixture.tray.files.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(fixture.tray.files.map(\.name), ["first", "second"])
+        XCTAssertTrue(fixture.manager.history.isEmpty)
+        XCTAssertEqual(fixture.faults.taskWrites, 0)
+    }
+
+    func testChoosingTaskLinksOnlyTheDropWithoutTouchingTheTray() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let task = try XCTUnwrap(fixture.manager.start(title: "文件交接"))
+        let resources = fixture.resources()
+        fixture.tray.addFile(from: fixture.directory.appendingPathComponent("older.txt"))
+        let trayURL = fixture.directory.appendingPathComponent("tray.json")
+        let original = try Data(contentsOf: trayURL)
+        fixture.faults.taskWrites = 0
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["one.pdf", "two.md"])))
+        let batch = try await readyDrop(resources)
+        XCTAssertEqual(batch.taskID, task.id)
+        XCTAssertEqual(batch.files.map(\.name), ["one.pdf", "two.md"])
+        XCTAssertNil(resources.dropLinkRestriction)
+        XCTAssertEqual(fixture.faults.taskWrites, 0)
+        XCTAssertTrue(resources.commitDrop(id: batch.id, to: .currentTask))
+        XCTAssertFalse(resources.commitDrop(id: batch.id, to: .tray))
+        XCTAssertNil(resources.fileDrop)
+        XCTAssertEqual(fixture.faults.taskWrites, 1)
+        XCTAssertEqual(fixture.manager.activeSession?.linkedFiles.map(\.id), batch.files.map(\.id))
+        XCTAssertEqual(try Data(contentsOf: trayURL), original)
+        XCTAssertTrue(fixture.manager.end())
+        let reloaded = FocusSessionManager(userDefaults: fixture.defaults)
+        XCTAssertEqual(reloaded.history.first?.linkedFiles.map(\.bookmarkData), batch.files.map { Optional($0.bookmarkData) })
+    }
+
+    func testCancelledBatchAndChangedTaskCannotConsumeNewChoice() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let resources = fixture.resources()
+        _ = fixture.manager.start(title: "A")
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["cancel.txt"])))
+        let oldID = try XCTUnwrap(resources.fileDrop?.id)
+        XCTAssertFalse(resources.handleFileDrop(fixture.providers(["busy.txt"])))
+        resources.cancelFileDrop()
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["new.txt"])))
+        let batch = try await readyDrop(resources)
+        XCTAssertFalse(resources.commitDrop(id: oldID, to: .tray))
+        XCTAssertTrue(fixture.manager.end())
+        _ = fixture.manager.start(title: "B")
+        XCTAssertNotNil(resources.dropLinkRestriction)
+        XCTAssertFalse(resources.commitDrop(id: batch.id, to: .currentTask))
+        XCTAssertTrue(fixture.tray.files.isEmpty)
+        XCTAssertTrue(resources.commitDrop(id: batch.id, to: .tray))
+        XCTAssertEqual(fixture.tray.files.map(\.name), ["new.txt"])
+        XCTAssertEqual(fixture.manager.activeSession?.linkedFiles, [])
+        XCTAssertEqual(fixture.manager.history.first?.linkedFiles, [])
+    }
+
+    func testDropDoesNotPartiallyFillALimitedTaskOrAutoSaveOnFailure() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let resources = fixture.resources()
+        let task = try XCTUnwrap(fixture.manager.start(title: "容量"))
+        let files = (1..<FocusSessionManager.linkedFileLimit).map { LinkedFile(id: UUID(), name: "\($0)", icon: "doc", bookmarkData: nil) }
+        XCTAssertTrue(fixture.manager.linkFiles(files, to: task.id))
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["first", "second"])))
+        let full = try await readyDrop(resources)
+        XCTAssertFalse(resources.commitDrop(id: full.id, to: .currentTask))
+        XCTAssertNotNil(resources.dropLinkRestriction)
+        resources.cancelFileDrop()
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["one"])))
+        let single = try await readyDrop(resources)
+        fixture.faults.taskFail = true
+        XCTAssertFalse(resources.commitDrop(id: single.id, to: .currentTask))
+        XCTAssertNotNil(resources.fileDrop?.error)
+        XCTAssertEqual(fixture.manager.activeSession?.linkedFiles, files)
+        XCTAssertTrue(fixture.tray.files.isEmpty)
+        XCTAssertTrue(resources.commitDrop(id: single.id, to: .tray))
+        XCTAssertEqual(fixture.tray.files.map(\.name), ["one"])
+    }
+
+    func testReportedFailureAfterTaskWriteDoesNotOfferDuplicateTraySave() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let resources = fixture.resources()
+        _ = fixture.manager.start(title: "原任务")
+        XCTAssertTrue(resources.handleFileDrop(fixture.providers(["paper.pdf"])))
+        let batch = try await readyDrop(resources)
+        fixture.faults.failAfterTaskWrite = true
+        XCTAssertTrue(resources.commitDrop(id: batch.id, to: .currentTask))
+        XCTAssertNil(resources.fileDrop)
+        XCTAssertFalse(resources.commitDrop(id: batch.id, to: .tray))
+        XCTAssertTrue(fixture.tray.files.isEmpty)
+        let reloaded = FocusSessionManager(userDefaults: fixture.defaults)
+        XCTAssertEqual(reloaded.activeSession?.linkedFiles.map(\.id), batch.files.map(\.id))
+    }
+
+    private func readyDrop(_ resources: FocusResourceCoordinator) async throws -> FocusResourceCoordinator.FileDrop {
+        for _ in 0..<300 {
+            if let drop = resources.fileDrop, !drop.files.isEmpty || drop.error != nil { return drop }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw CocoaError(.fileReadUnknown)
+    }
+
     func testTrayBatchWritesOnceAndKeepsBookmarksForHistory() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -399,6 +510,7 @@ final class FocusResourceCoordinatorTests: XCTestCase {
     private final class Faults {
         var notesFail = false
         var taskFail = false
+        var failAfterTaskWrite = false
         var taskWrites = 0
     }
 
@@ -425,12 +537,18 @@ final class FocusResourceCoordinatorTests: XCTestCase {
                 if state.notesFail { throw CocoaError(.fileWriteNoPermission) }
                 try data.write(to: url, options: .atomic)
             })
-            tray = TrayManager(storageURL: directory.appendingPathComponent("tray.json"), resolveBookmark: { _ in nil }, makeBookmark: { _ in Data() })
+            tray = TrayManager(storageURL: directory.appendingPathComponent("tray.json"), resolveBookmark: { _ in nil },
+                               makeBookmark: { Data($0.lastPathComponent.utf8) })
             manager = FocusSessionManager(userDefaults: defaults, writeData: { data in
                 state.taskWrites += 1
                 if state.taskFail { throw CocoaError(.fileWriteNoPermission) }
                 storage.set(data, forKey: "nookflow.sessions")
+                if state.failAfterTaskWrite { throw CocoaError(.fileWriteUnknown) }
             })
+        }
+
+        func providers(_ names: [String]) -> [NSItemProvider] {
+            names.map { NSItemProvider(object: directory.appendingPathComponent($0) as NSURL) }
         }
 
         func resources(

@@ -123,16 +123,26 @@ final class PanelDefaultContentFitNativeTests: XCTestCase {
             try store.save(configuration)
             let saved = fixture.defaults.data(forKey: PanelLayoutStore.storageKey)
             settle(host)
+            XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
+            XCTAssertEqual(record.measurement?.layoutSignature,
+                           PanelGridGeometry.measurementSignature(for: configuration, fitsContent: true))
+            XCTAssertLessThan(try XCTUnwrap(record.frames["panelModule-currentTask"]).height, 136)
+            XCTAssertEqual(fixture.defaults.data(forKey: PanelLayoutStore.storageKey), saved)
+            var manual = configuration
+            manual.resize(.currentTask, columns: 12, rows: 4)
+            try store.save(manual)
+            let manualData = fixture.defaults.data(forKey: PanelLayoutStore.storageKey)
+            settle(host)
             XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
-            XCTAssertEqual(record.measurement?.layoutSignature, configuration.signature)
+            XCTAssertEqual(record.measurement?.layoutSignature, manual.signature)
             for automatic in [false, true] {
                 fixture.defaults.set(automatic, forKey: "panelAutoSize")
                 settle(host)
-                XCTAssertEqual(record.frames["panelModule-currentTask"]?.height, 136)
-                XCTAssertEqual(fixture.defaults.data(forKey: PanelLayoutStore.storageKey), saved)
+                XCTAssertEqual(record.frames["panelModule-currentTask"]?.height, 184)
+                XCTAssertEqual(fixture.defaults.data(forKey: PanelLayoutStore.storageKey), manualData)
             }
             try writeEvidence(host, window: window, model: model, record: record,
-                configuration: configuration, name: "saved-layout-keeps-grid")
+                configuration: manual, name: "saved-layout-keeps-grid")
         }
     }
 

@@ -8,6 +8,15 @@ final class FocusResourceCoordinator {
     let notes: NotesManager
     let tray: TrayManager
     private(set) var errorMessage: String?
+    private(set) var fileDrop: FileDrop?
+
+    struct FileDrop: Identifiable {
+        let id = UUID()
+        let taskID: UUID
+        let taskTitle: String
+        var files: [TrayManager.TrayFile] = []
+        var error: String?
+    }
 
     private var pendingCreatedNotes: [UUID: UUID] = [:]
     private let resolveBookmark: (Data) -> (url: URL, isStale: Bool)?
@@ -160,9 +169,74 @@ final class FocusResourceCoordinator {
     @discardableResult
     func linkTrayFiles(to sessionID: UUID) -> Bool {
         guard writableSession(id: sessionID) != nil else { return false }
-        let snapshots = tray.files.map { LinkedFile(id: $0.id, name: $0.name, icon: $0.icon, bookmarkData: $0.bookmarkData) }
-        return finish(manager.linkFiles(snapshots, to: sessionID))
+        return finish(manager.linkFiles(tray.files.map(\.taskSnapshot), to: sessionID))
     }
+
+    /// 用松手时的任务 ID 绑定选择。延迟返回的旧批次不能替换新选择。
+    func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard fileDrop == nil else { return false }
+        guard let task = manager.activeSession else { return tray.handleDrop(providers) }
+        let request = FileDrop(taskID: task.id, taskTitle: task.title)
+        guard tray.prepareDrop(providers, completion: { [weak self] result in
+            guard let self, self.fileDrop?.id == request.id else { return }
+            switch result {
+            case .success(let files): self.fileDrop?.files = files
+            case .failure(let issue): self.fileDrop?.error = issue.message
+            }
+        }) else { return false }
+        fileDrop = request
+        return true
+    }
+
+    var dropLinkRestriction: String? {
+        guard let drop = fileDrop else { return nil }
+        guard let active = manager.activeSession, active.id == drop.taskID else {
+            return L10n.localized(zh: "原任务已结束或切换，可暂存到托盘。", en: "The task changed. You can still save to the tray.")
+        }
+        if let error = manager.storageError { return error }
+        // linkFiles 支持截断整架关联。用户明确选择的一批文件则必须全部关联。
+        let remaining = max(0, FocusSessionManager.linkedFileLimit - active.linkedFiles.count)
+        guard drop.files.count <= remaining else {
+            return L10n.localized(zh: "任务还可关联 \(remaining) 个文件。请减少数量或暂存到托盘。",
+                                  en: "Room for \(remaining) more files. Drop fewer files or save to the tray.")
+        }
+        return nil
+    }
+
+    enum DropDestination { case tray, currentTask }
+
+    @discardableResult
+    func commitDrop(id: UUID, to destination: DropDestination) -> Bool {
+        guard let drop = fileDrop, drop.id == id, !drop.files.isEmpty else { return false }
+        switch destination {
+        case .tray:
+            guard tray.storePreparedFiles(.success(drop.files)) else {
+                fileDrop?.error = tray.issue?.message ?? L10n.traySaveFailed
+                return false
+            }
+        case .currentTask:
+            guard dropLinkRestriction == nil else { return false }
+            let snapshots = drop.files.map(\.taskSnapshot)
+            if !manager.linkFiles(snapshots, to: drop.taskID) {
+                // 写入之后也可能抛错。未核实原目的地前不允许把同批文件再送到另一处。
+                guard manager.retryLoadingStorage(), let stored = manager.session(id: drop.taskID) else {
+                    fileDrop?.files = []
+                    fileDrop?.error = L10n.localized(zh: "无法确认保存结果，请重新读取任务资料后再试。",
+                                                    en: "Could not confirm the save. Reload task resources before retrying.")
+                    return false
+                }
+                guard snapshots.allSatisfy(stored.linkedFiles.contains) else {
+                    if snapshots.contains(where: { stored.linkedFiles.contains($0) }) { fileDrop?.files = [] }
+                    fileDrop?.error = L10n.flowStorageWriteError
+                    return false
+                }
+            }
+        }
+        fileDrop = nil
+        return true
+    }
+
+    func cancelFileDrop() { fileDrop = nil }
 
     @discardableResult
     func openFile(id fileID: UUID, in sessionID: UUID) -> Bool {
@@ -221,5 +295,11 @@ final class FocusResourceCoordinator {
     private func fail(_ message: String) -> Bool {
         errorMessage = message
         return false
+    }
+}
+
+private extension TrayManager.TrayFile {
+    var taskSnapshot: LinkedFile {
+        LinkedFile(id: id, name: name, icon: icon, bookmarkData: bookmarkData)
     }
 }

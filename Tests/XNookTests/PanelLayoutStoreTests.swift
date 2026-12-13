@@ -180,7 +180,7 @@ final class PanelLayoutStoreTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: PanelLayoutStore.storageKey), encoded)
         XCTAssertNil(defaults.object(forKey: PanelLayoutStore.recoveryBackupKey))
     }
-    func testContentFittingRequiresAutomaticUnsavedOverviewAndNeverWritesDefaults() throws {
+    func testContentFittingRecognizesStandardOverviewAndNeverWritesDefaults() throws {
         let store = PanelLayoutStore(defaults: defaults)
         let before = defaults.persistentDomain(forName: suiteName) ?? [:]
         XCTAssertFalse(store.hasSavedConfiguration)
@@ -197,13 +197,13 @@ final class PanelLayoutStoreTests: XCTestCase {
         try store.save(.factoryDefault)
         let saved = defaults.data(forKey: PanelLayoutStore.storageKey)
         XCTAssertTrue(store.hasSavedConfiguration)
-        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
         store.reload()
-        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
         XCTAssertEqual(defaults.data(forKey: PanelLayoutStore.storageKey), saved)
     }
 
-    func testEditingNoOpRetainsDefaultContentFitWhileChangesAndResetDisableIt() throws {
+    func testManualResizeDisablesContentFittingAndResetRestoresIt() throws {
         let store = PanelLayoutStore(defaults: defaults)
         let editor = PanelLayoutEditingSession()
         editor.begin(from: store)
@@ -225,7 +225,7 @@ final class PanelLayoutStoreTests: XCTestCase {
         XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
         try store.reset()
         XCTAssertTrue(store.hasSavedConfiguration)
-        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
     }
 
     func testInvalidOrFutureSavedLayoutCannotEnableContentFit() {
@@ -348,7 +348,7 @@ final class PanelLayoutStoreTests: XCTestCase {
         XCTAssertFalse(reloaded.shouldFitDefaultContent(automaticallyFit: true))
     }
 
-    func testOldSavedLayoutKeepsFixedContentModeAndBytes() throws {
+    func testOldStandardLayoutFitsWithoutRewritingBytes() throws {
         let original = PanelLayoutConfiguration.legacy(enabledWidgetIDs: ["media"], showHistory: false)
         let encoded = try JSONEncoder().encode(original)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -356,9 +356,29 @@ final class PanelLayoutStoreTests: XCTestCase {
         defaults.set(encoded, forKey: PanelLayoutStore.storageKey)
         let store = PanelLayoutStore(defaults: defaults)
         XCTAssertNil(store.configuration.fitsContent)
-        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
         store.reload()
         XCTAssertEqual(store.configuration.signature, original.signature)
         XCTAssertEqual(defaults.data(forKey: PanelLayoutStore.storageKey), encoded)
+    }
+
+    func testSavedCustomPositionsAndExplicitManualSizingNeverAutoShrink() throws {
+        let store = PanelLayoutStore(defaults: defaults)
+        let standard = PanelLayoutConfiguration.legacy(enabledWidgetIDs: ["media", "calendar", "tray"], showHistory: true)
+        var moved = standard
+        moved.move(.currentTask, column: 0, row: 16)
+        XCTAssertNil(moved.fitsContent)
+        try store.save(moved)
+        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        try store.save(standard)
+        XCTAssertTrue(store.shouldFitDefaultContent(automaticallyFit: true))
+        var manual = standard
+        manual.resize(.currentTask, columns: 12, rows: 3)
+        XCTAssertEqual(manual.visibleItems, standard.visibleItems)
+        try store.apply(manual, replacingSignature: standard.signature)
+        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        store.reload()
+        XCTAssertFalse(store.shouldFitDefaultContent(automaticallyFit: true))
+        XCTAssertEqual(store.configuration.fitsContent, false)
     }
 }

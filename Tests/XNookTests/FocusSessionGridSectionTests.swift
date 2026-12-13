@@ -18,8 +18,12 @@ final class FocusSessionGridSectionTests: XCTestCase {
     }
 
     func testHistoryBudgetReservesRoomForViewAllAtMinimumCardHeight() {
-        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 116), 1)
-        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 180), 3)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 103), 1)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 104), 2)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 112), 2)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 1, availableHeight: 112), 1)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 160), 4)
+        XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 180), 4)
         XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 5, availableHeight: 240), 5)
         XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 20, displayLimit: 2, availableHeight: 500), 2)
         XCTAssertEqual(FocusSessionView.visibleHistoryCount(recordCount: 1, displayLimit: 5, availableHeight: 500), 1)
@@ -96,9 +100,9 @@ final class FocusSessionGridSectionTests: XCTestCase {
                 try render(manager: manager, section: .currentTask, size: minimumSize, scheme: scheme,
                            name: "current-active-\(suffix)", expectedRows: 0)
                 try render(manager: manager, section: .recentTasks, size: minimumSize, scheme: scheme,
-                           name: "recent-minimum-\(suffix)", expectedRows: 1)
+                           name: "recent-minimum-\(suffix)", expectedRows: 2)
                 try render(manager: manager, section: .recentTasks, size: CGSize(width: 360, height: 200), scheme: scheme,
-                           name: "recent-expanded-\(suffix)", expectedRows: 3)
+                           name: "recent-expanded-\(suffix)", expectedRows: 4)
             }
         }
         try render(manager: manager, section: .combined, size: CGSize(width: 800, height: 600), scheme: .light,
@@ -143,6 +147,13 @@ final class FocusSessionGridSectionTests: XCTestCase {
         XCTAssertEqual(record.frames["focusSessionCurrentTask"] != nil, section.includesCurrentTask)
         XCTAssertEqual(record.frames["focusSessionRecentTasks"] != nil, section != .currentTask)
         XCTAssertEqual(record.frames.keys.filter { $0.hasPrefix("expandedPanelHistoryRow-") }.count, expectedRows)
+        if section == .recentTasks {
+            let action = try XCTUnwrap(record.frames["focusSessionViewAllTasks"])
+            XCTAssertLessThanOrEqual(action.maxY, size.height - 10 + 0.5)
+            for (id, row) in record.frames where id.hasPrefix("expandedPanelHistoryRow-") {
+                XCTAssertLessThanOrEqual(row.maxY, action.minY, id)
+            }
+        }
         for (id, frame) in record.frames {
             XCTAssertGreaterThan(frame.width, 0, id)
             XCTAssertGreaterThan(frame.height, 0, id)

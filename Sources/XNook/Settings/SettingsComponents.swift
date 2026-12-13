@@ -51,6 +51,7 @@ struct AppStorageSlider: View {
     @State private var inputText: String = ""
     @State private var isEditing = false
     @State private var invalidInput = false
+    @FocusState private var inputFocused: Bool
 
     private let range: ClosedRange<Double>
     private let step: Double?
@@ -94,8 +95,11 @@ struct AppStorageSlider: View {
                     .foregroundColor(.secondary)
                     .frame(width: 65, alignment: .trailing)
                     .multilineTextAlignment(.trailing)
+                    .focused($inputFocused)
+                    .onAppear { inputFocused = true }
+                    .onChange(of: inputText) { _, _ in invalidInput = false }
                     .onSubmit { commitInput() }
-                    .onExitCommand { commitInput() }
+                    .onExitCommand { isEditing = false }
                 if invalidInput {
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundStyle(.orange)
@@ -114,6 +118,7 @@ struct AppStorageSlider: View {
                 }
                 .buttonStyle(.plain)
                 .frame(width: 65, alignment: .trailing)
+                .help(L10n.localized(zh: "点击输入数值，回车保存，Esc 取消", en: "Click to edit. Return saves and Esc cancels."))
             }
         }
     }

@@ -126,7 +126,10 @@ final class PanelLayoutLibrarySession: Identifiable {
                 try store.update(id: profile.id, configuration: currentLayout, expecting: profile)
             case .delete(let profile):
                 try store.delete(id: profile.id, expecting: profile)
-                if selection == .saved(profile.id) { selection = .template(.standard) }
+                if selection == .saved(profile.id) {
+                    selection = .template(.standard)
+                    statusMessage = nil
+                }
                 if renamingID == profile.id { renamingID = nil }
             }
             errorMessage = nil
@@ -340,6 +343,7 @@ struct PanelLayoutLibraryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle(L10n.localized(zh: "内置布局", en: "Built-in Layouts"))
+                        .id("panelLayoutBuiltIns")
                     ForEach(PanelLayoutTemplate.allCases) { template in
                         layoutRow(selection: .template(template), name: template.localizedName,
                                   summary: template.summary, configuration: template.configuration,
@@ -364,8 +368,12 @@ struct PanelLayoutLibraryView: View {
                 }
                 .padding(16)
             }
-            .onChange(of: session.selection, initial: true) { _, selection in
-                if case .saved(let id) = selection { proxy.scrollTo(id, anchor: .center) }
+            .onChange(of: session.selection, initial: true) { previous, selection in
+                if case .saved(let id) = selection {
+                    proxy.scrollTo(id, anchor: .center)
+                } else if case .saved(let id) = previous, !store.profiles.contains(where: { $0.id == id }) {
+                    proxy.scrollTo("panelLayoutBuiltIns", anchor: .top)
+                }
             }
         }
         .frame(maxHeight: .infinity)

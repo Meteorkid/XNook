@@ -203,6 +203,20 @@ final class PanelLayoutSharingTests: XCTestCase {
         XCTAssertEqual(frames, PanelGridGeometry.frames(for: layout, width: 784))
     }
 
+    func testRemovingAJustSelectedSharedLayoutClearsItsSelectionMessage() throws {
+        let library = PanelLayoutProfileStore(defaults: defaults)
+        let session = PanelLayoutLibrarySession(currentLayout: media, store: library)
+        session.showPreview(PanelLayoutPackage(name: "Saved QA", configuration: focus), fromFile: true, store: library)
+        session.addPreview(store: library)
+        let saved = try XCTUnwrap(library.profiles.first)
+        XCTAssertTrue(session.statusMessage?.contains(saved.name) == true)
+        session.confirmPendingAction(.delete(saved), store: library, currentLayout: media,
+                                     onApply: { _ in XCTFail() }, onClose: { XCTFail() })
+        XCTAssertNil(session.statusMessage)
+        XCTAssertTrue(library.profiles.isEmpty)
+        XCTAssertNil(defaults.object(forKey: PanelLayoutStore.storageKey))
+    }
+
     func testDamagedUndoOrActiveLayoutIsNeverRestored() throws {
         let store = PanelLayoutStore(defaults: defaults)
         try store.apply(media, replacingSignature: store.configuration.signature)

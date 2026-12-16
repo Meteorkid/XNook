@@ -34,7 +34,9 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
             fixture.defaults.set(true, forKey: "panelAutoSize")
             fixture.defaults.set(PanelHeightMode.automatic.rawValue, forKey: "panelHeightMode")
             let store = PanelLayoutStore(defaults: fixture.defaults)
-            for template in PanelLayoutTemplate.allCases {
+            let templates = PanelLayoutTemplate.allCases.map { (rawValue: $0.rawValue, configuration: $0.configuration) }
+            let gallery = try PanelLayoutGallery.load().enumerated().map { (rawValue: "gallery-\($0.offset)", configuration: $0.element.configuration) }
+            for template in templates + gallery {
                 try store.save(template.configuration)
                 let primaryWidgetCount = template.configuration.visibleItems.compactMap {
                     NotchContentView.WidgetType(rawValue: $0.id.rawValue)
@@ -48,7 +50,7 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
         }
     }
 
-    private func render(template: PanelLayoutTemplate, width: CGFloat, populated: Bool,
+    private func render(template: (rawValue: String, configuration: PanelLayoutConfiguration), width: CGFloat, populated: Bool,
                         fixture: WorkflowPreviewFixture, store: PanelLayoutStore) throws {
         let model = TemplatePreviewModel(width: width)
         let record = TemplatePreviewRecord()
@@ -90,7 +92,7 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
         XCTAssertEqual(host.bounds.height, model.height, accuracy: 0.5)
         XCTAssertFalse(window.isVisible)
         try assertGeometry(record, configuration: template.configuration, model: model)
-        if template == .focus {
+        if template.rawValue == PanelLayoutTemplate.focus.rawValue {
             let task = try XCTUnwrap(record.frames["panelModule-currentTask"])
             let notes = try XCTUnwrap(record.frames["panelModule-notes"])
             XCTAssertEqual(task.minY, notes.minY, accuracy: 0.5, "自动宽度下专注布局的任务与笔记应保持同排")
@@ -98,6 +100,15 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
         }
         let visibleFrames = try template.configuration.visibleItems.map {
             try XCTUnwrap(record.frames["panelModule-\($0.id.rawValue)"])
+        }
+        if template.rawValue.hasPrefix("gallery-") {
+            let rows = Dictionary(grouping: template.configuration.visibleItems, by: \.row)
+            for row in rows.values where row.count == 2 {
+                let left = try XCTUnwrap(record.frames["panelModule-\(row[0].id.rawValue)"])
+                let right = try XCTUnwrap(record.frames["panelModule-\(row[1].id.rawValue)"])
+                XCTAssertEqual(left.minY, right.minY, accuracy: 0.5, "自动宽度应保持精选布局的同排组件")
+                XCTAssertEqual(left.maxX + PanelGridGeometry.spacing, right.minX, accuracy: 0.5)
+            }
         }
         let actualGridHeight = try XCTUnwrap(visibleFrames.map(\.maxY).max())
             - XCTUnwrap(visibleFrames.map(\.minY).min())

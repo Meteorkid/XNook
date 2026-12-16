@@ -257,10 +257,15 @@ struct PanelLayoutConfiguration: Codable, Equatable {
     }
 
     /// 按视觉顺序投影时，后续模块不能回填到前一模块起点之前。
-    static func packed(_ ordered: [PanelModulePlacement]) -> [PanelModulePlacement] {
+    static func packed(_ ordered: [PanelModulePlacement],
+                       startingNewRowsWith rowStarts: Set<PanelModuleID> = []) -> [PanelModulePlacement] {
         var result: [PanelModulePlacement] = []
         var start = 0
         for item in ordered {
+            if rowStarts.contains(item.id) {
+                // 紧凑布局不能把下一对卡片的第一张塞进上一行的空位。
+                start = (result.map { $0.row + $0.rows }.max() ?? 0) * columnCount
+            }
             guard let placed = firstAvailable(item, occupied: result, startingAt: start) else {
                 return stacked(ordered)
             }

@@ -74,12 +74,12 @@ final class PanelLayoutLibraryViewTests: XCTestCase {
         try withStore { store, _ in
             let original = try store.saveNew(configuration: PanelLayoutTemplate.standard.configuration)
             let session = PanelLayoutLibrarySession(currentLayout: original.configuration, store: store)
-            session.pendingAction = .update(original.id)
+            session.pendingAction = .update(original)
             XCTAssertEqual(store.profiles.first?.configuration, original.configuration)
             session.confirmPendingAction(store: store, currentLayout: PanelLayoutTemplate.media.configuration,
                                          onApply: { _ in XCTFail("方案更新不能应用面板") }, onClose: { XCTFail("方案更新不能关闭库") })
             XCTAssertEqual(store.profiles.first?.configuration, PanelLayoutTemplate.media.configuration)
-            session.pendingAction = .delete(original.id)
+            session.pendingAction = .delete(try XCTUnwrap(store.profiles.first))
             XCTAssertEqual(store.profiles.count, 1)
             session.confirmPendingAction(store: store, currentLayout: original.configuration,
                                          onApply: { _ in XCTFail("方案删除不能应用面板") }, onClose: { XCTFail("方案删除不能关闭库") })
@@ -132,6 +132,92 @@ final class PanelLayoutLibraryViewTests: XCTestCase {
                 defaults.set(Data("invalid".utf8), forKey: PanelLayoutProfileStore.storageKey)
                 store.reload()
                 try render(store: store, scheme: scheme, state: "read-only", scrollToEnd: false)
+            }
+        }
+    }
+
+    func testGalleryPreviewAndShareInBothLanguagesAndAppearances() throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("需要隔离 SwiftUI 集市渲染")
+        }
+        _ = NSApplication.shared
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        let recent = try XCTUnwrap(PanelLayoutGallery.load().first { package in
+            package.configuration.visibleItems.contains { $0.id == .recentTasks }
+        })
+        for language in ["zh", "en"] {
+            var arguments = original
+            arguments["appLanguage"] = language
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            for scheme in [ColorScheme.light, .dark] {
+                try withStore { store, defaults in
+                    let active = PanelLayoutTemplate.media.configuration
+                    let session = PanelLayoutLibrarySession(currentLayout: active, store: store, startInGallery: true)
+                    let record = LibraryGeometryRecord()
+                    let view = PanelLayoutLibraryView(store: store, currentLayout: active, session: session,
+                        onApply: { _ in XCTFail("预览不能应用布局") }, onClose: { XCTFail("预览不能关闭") })
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.reportsExpandedPanelDebugGeometry, true)
+                        .coordinateSpace(name: "expandedPanelDebugGeometry")
+                        .onPreferenceChange(ExpandedPanelDebugGeometryKey.self) { record.frames = $0 }
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 520, height: 440),
+                                          styleMask: [.borderless], backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                    window.contentView = host
+                    defer { window.contentView = nil; window.close() }
+                    @MainActor func capture(_ stage: String) throws {
+                        settle(host)
+                        XCTAssertFalse(window.isVisible)
+                        let frame = try XCTUnwrap(record.frames["panelLayoutLibrary"])
+                        XCTAssertEqual(frame.width, 520, accuracy: 0.5)
+                        XCTAssertEqual(frame.height, 440, accuracy: 0.5)
+                        let header = try XCTUnwrap(record.frames["panelLayoutLibraryHeader"])
+                        XCTAssertTrue(frame.contains(header))
+                        for (id, bounds) in record.frames where id.hasPrefix("layout") {
+                            XCTAssertGreaterThanOrEqual(bounds.minX, frame.minX, id)
+                            XCTAssertLessThanOrEqual(bounds.maxX, frame.maxX, id)
+                            if id.hasSuffix("Footer") { XCTAssertTrue(frame.contains(bounds), id) }
+                        }
+                        if let directory = ProcessInfo.processInfo.environment["XNOOK_UI_EVIDENCE_DIR"] {
+                            let folder = URL(fileURLWithPath: directory, isDirectory: true)
+                            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                            host.cacheDisplay(in: host.bounds, to: bitmap)
+                            let suffix = "\(language)-\(scheme == .dark ? "dark" : "light")"
+                            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                                .write(to: folder.appendingPathComponent("\(stage)-\(suffix).png"), options: .atomic)
+                        }
+                    }
+                    try capture("gallery")
+                    let cards = record.frames.filter { $0.key.hasPrefix("layoutGalleryItem-") }
+                    XCTAssertGreaterThanOrEqual(cards.count, 4)
+                    XCTAssertEqual(Set(cards.values.map(\.minX)).count, 2)
+                    for package in try PanelLayoutGallery.load() {
+                        let layout = package.configuration
+                        let canvas = try XCTUnwrap(record.frames["thumb-" + layout.signature])
+                        for item in layout.visibleItems {
+                            let tile = try XCTUnwrap(record.frames["thumbItem-\(layout.signature)-\(item.id.rawValue)"])
+                            XCTAssertTrue(canvas.insetBy(dx: -0.5, dy: -0.5).contains(tile), package.name)
+                            XCTAssertEqual(tile.minX - canvas.minX, CGFloat(item.column) * canvas.width / 12 + 1,
+                                           accuracy: 0.75, package.name)
+                        }
+                    }
+                    session.showPreview(recent, fromFile: false, store: store)
+                    try capture("preview")
+                    XCTAssertNotNil(record.frames["layoutPackageDiagram"])
+                    XCTAssertNotNil(record.frames["layoutPackageFooter"])
+                    XCTAssertNil(defaults.object(forKey: PanelLayoutProfileStore.storageKey))
+                    session.addPreview(store: store)
+                    try capture("added")
+                    XCTAssertNotNil(record.frames["panelLayoutLibraryFooter"])
+                    session.beginShare(recent.configuration, name: recent.displayName)
+                    try capture("export")
+                    XCTAssertNotNil(record.frames["layoutShareFooter"])
+                    XCTAssertNil(defaults.object(forKey: PanelLayoutStore.storageKey))
+                }
             }
         }
     }

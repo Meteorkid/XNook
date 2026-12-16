@@ -280,6 +280,63 @@ final class PanelLayoutConfigurationTests: XCTestCase {
         XCTAssertEqual(PanelGridGeometry.height(for: configuration, width: 800), 664)
     }
 
+    func testEightAndFourRemainSideBySideAtMediumWidthsWithoutChangingSavedSizes() throws {
+        for firstColumns in [4, 8] {
+            var layout = PanelLayoutTemplate.focus.configuration
+            layout.items = layout.items.map { item in
+                var next = item
+                if item.id == .currentTask { next.columns = firstColumns }
+                if item.id == .notes { next.column = firstColumns; next.columns = 12 - firstColumns }
+                return next
+            }
+            layout.fitsContent = false
+            try layout.validate()
+            let original = layout
+            for editing in [false, true] {
+                for width: CGFloat in [504, 505, 624, 751, 752, 800] {
+                    let frames = PanelGridGeometry.frames(for: layout, width: width, isEditing: editing)
+                    let task = try XCTUnwrap(frames[.currentTask])
+                    let notes = try XCTUnwrap(frames[.notes])
+                    if width <= 504 {
+                        XCTAssertEqual(task.width, width)
+                        XCTAssertGreaterThan(notes.minY, task.maxY)
+                    } else {
+                        XCTAssertEqual(task.minY, notes.minY)
+                        XCTAssertEqual(notes.maxX, width, accuracy: 0.5)
+                        XCTAssertEqual(task.maxX + PanelGridGeometry.spacing, notes.minX, accuracy: 0.5)
+                        if width < 752 { XCTAssertEqual(task.width, notes.width) }
+                        else { XCTAssertEqual(task.width > notes.width, firstColumns == 8) }
+                    }
+                }
+            }
+            XCTAssertEqual(layout, original)
+        }
+    }
+
+    func testMediumProjectionDoesNotSplitAPairAfterThreeSmallCards() throws {
+        var layout = PanelLayoutTemplate.standard.configuration
+        for index in layout.items.indices {
+            switch layout.items[index].id {
+            case .notes:
+                layout.items[index] = .init(id: .notes, column: 0, row: 4, columns: 8, rows: 4, isVisible: true)
+            case .currentTask:
+                layout.items[index] = .init(id: .currentTask, column: 8, row: 4, columns: 4, rows: 4, isVisible: true)
+            case .recentTasks: layout.items[index].isVisible = false
+            default: break
+            }
+        }
+        try layout.validate()
+        for width: CGFloat in [505, 624, 751, 752, 756, 757, 784] {
+            let frames = PanelGridGeometry.frames(for: layout, width: width)
+            let left = try XCTUnwrap(frames[.notes])
+            let right = try XCTUnwrap(frames[.currentTask])
+            XCTAssertGreaterThan(left.minY, try XCTUnwrap(frames[.tray]).maxY)
+            XCTAssertEqual(left.minY, right.minY)
+            XCTAssertEqual(left.maxX + PanelGridGeometry.spacing, right.minX, accuracy: 0.5)
+            assertFramesValid(frames, width: width)
+        }
+    }
+
     func testMediaProjectionHandlesThreeColumnBreakpointWithoutChangingSavedLayout() throws {
         let configuration = PanelLayoutConfiguration.legacy(
             enabledWidgetIDs: ["media", "calendar", "tray"], showHistory: true)

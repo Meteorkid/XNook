@@ -1,0 +1,90 @@
+[
+  {
+    "format": "xnook.layout",
+    "version": 1,
+    "revision": 1,
+    "name": "专注写作",
+    "nameEN": "Writing Desk",
+    "author": "X Nook",
+    "summary": "笔记和当前任务并排，宽屏时笔记更宽。",
+    "summaryEN": "Keep notes beside your task, with more writing space on wide panels.",
+    "configuration": {
+      "version": 1,
+      "fitsContent": true,
+      "items": [
+        { "id": "media", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "calendar", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "notes", "column": 0, "row": 0, "columns": 8, "rows": 4, "isVisible": true },
+        { "id": "tray", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "currentTask", "column": 8, "row": 0, "columns": 4, "rows": 4, "isVisible": true },
+        { "id": "recentTasks", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false }
+      ]
+    }
+  },
+  {
+    "format": "xnook.layout",
+    "version": 1,
+    "revision": 1,
+    "name": "日程速览",
+    "nameEN": "Day Planner",
+    "author": "X Nook",
+    "summary": "日历和笔记并排，边看安排边记要点。",
+    "summaryEN": "Check the calendar and jot down notes side by side.",
+    "configuration": {
+      "version": 1,
+      "fitsContent": true,
+      "items": [
+        { "id": "media", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "calendar", "column": 0, "row": 0, "columns": 6, "rows": 4, "isVisible": true },
+        { "id": "notes", "column": 6, "row": 0, "columns": 6, "rows": 4, "isVisible": true },
+        { "id": "tray", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "currentTask", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "recentTasks", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false }
+      ]
+    }
+  },
+  {
+    "format": "xnook.layout",
+    "version": 1,
+    "revision": 1,
+    "name": "听歌随记",
+    "nameEN": "Listening Notes",
+    "author": "X Nook",
+    "summary": "左边控制播放，右边随手记录。",
+    "summaryEN": "Control playback and take notes side by side.",
+    "configuration": {
+      "version": 1,
+      "fitsContent": true,
+      "items": [
+        { "id": "media", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": true },
+        { "id": "calendar", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "notes", "column": 4, "row": 0, "columns": 8, "rows": 4, "isVisible": true },
+        { "id": "tray", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "currentTask", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "recentTasks", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false }
+      ]
+    }
+  },
+  {
+    "format": "xnook.layout",
+    "version": 1,
+    "revision": 1,
+    "name": "文件工作台",
+    "nameEN": "File Desk",
+    "author": "X Nook",
+    "summary": "文件和当前任务并排，下方显示最近任务。",
+    "summaryEN": "Files and your current task above recent tasks.",
+    "configuration": {
+      "version": 1,
+      "fitsContent": true,
+      "items": [
+        { "id": "media", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "calendar", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "notes", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+        { "id": "tray", "column": 0, "row": 0, "columns": 6, "rows": 3, "isVisible": true },
+        { "id": "currentTask", "column": 6, "row": 0, "columns": 6, "rows": 3, "isVisible": true },
+        { "id": "recentTasks", "column": 0, "row": 3, "columns": 12, "rows": 3, "isVisible": true }
+      ]
+    }
+  }
+]

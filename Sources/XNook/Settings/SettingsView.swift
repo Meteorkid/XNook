@@ -21,8 +21,7 @@ struct SettingsView: View {
     @AppStorage("launchAtLogin") private var launchAtLogin = SettingsDefaults.bool(for: "launchAtLogin")
     @State private var panelLayoutStore: PanelLayoutStore
     @State private var layoutProfiles: PanelLayoutProfileStore
-    @State private var showsLayoutLibrary = false
-    @State private var layoutLibraryBaseSignature = ""
+    @State private var layoutLibrary: PanelLayoutLibrarySession?
     @State private var layoutSaveError: String?
     @AppStorage("panelLayout.v1") private var panelLayoutData = Data()
     private let readPanelSizeLimit: @MainActor () -> CGSize
@@ -210,8 +209,11 @@ struct SettingsView: View {
                             .font(.system(size: 11))
                         Text(pane.title)
                             .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
+                            .expandedPanelDebugFrame(id: "settingsPaneTitle-" + pane.rawValue)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, L10n.isChinese ? 12 : 6)
                     .padding(.vertical, 6)
                     .background(
                         search.pane == pane
@@ -419,6 +421,14 @@ struct SettingsView: View {
     }
 
     // MARK: - Display 面板
+
+    private func openLayouts(gallery: Bool) {
+        panelLayoutStore.reload()
+        layoutProfiles.reload()
+        guard panelLayoutStore.canEdit else { return }
+        layoutLibrary = PanelLayoutLibrarySession(currentLayout: panelLayoutStore.configuration,
+                                                  store: layoutProfiles, startInGallery: gallery)
+    }
 
     /// 直接观察持久化数据，让同一设置页的开关随组件组合变化更新。
     private func moduleVisibility(_ id: PanelModuleID) -> Binding<Bool> {
@@ -723,26 +733,39 @@ struct SettingsView: View {
                         }
                     }
                     dividerLine
-                    Button {
-                        panelLayoutStore.reload()
-                        layoutProfiles.reload()
-                        layoutLibraryBaseSignature = panelLayoutStore.configuration.signature
-                        showsLayoutLibrary = true
-                    } label: {
-                        Label(L10n.localized(zh: "布局方案…", en: "Layouts…"), systemImage: "rectangle.stack")
+                    HStack(spacing: 10) {
+                        Button { openLayouts(gallery: false) } label: {
+                            Label(L10n.localized(zh: "布局方案…", en: "Layouts…"), systemImage: "rectangle.stack")
+                        }
+                        .accessibilityIdentifier("settingsPanelLayoutLibrary")
+                        Button { openLayouts(gallery: true) } label: {
+                            Label(L10n.localized(zh: "布局集市…", en: "Gallery…"), systemImage: "square.grid.2x2")
+                        }
+                        .accessibilityIdentifier("settingsPanelLayoutGallery")
+                        if let undo = panelLayoutStore.availableUndo {
+                            Spacer(minLength: 0)
+                            Button {
+                                do { try panelLayoutStore.restore(undo); layoutSaveError = nil }
+                                catch { layoutSaveError = error.localizedDescription }
+                            } label: {
+                                Label(L10n.localized(zh: "撤销布局", en: "Undo Layout"), systemImage: "arrow.uturn.backward")
+                            }
+                            .accessibilityIdentifier("settingsUndoLayout")
+                        }
                     }
                     .padding(.vertical, 8)
                     .disabled(!panelLayoutStore.canEdit)
-                    .accessibilityIdentifier("settingsPanelLayoutLibrary")
                     .settingsSearchTarget(id: "panelLayoutLibrary", highlightedID: search.targetID)
-                    .popover(isPresented: $showsLayoutLibrary) {
+                    .sheet(item: $layoutLibrary) { session in
                         PanelLayoutLibraryView(store: layoutProfiles, currentLayout: panelLayoutStore.configuration,
+                            session: session,
                             onApply: { configuration in
-                                try panelLayoutStore.apply(configuration, replacingSignature: layoutLibraryBaseSignature)
-                            }, onClose: { showsLayoutLibrary = false })
+                                try panelLayoutStore.apply(configuration, replacingSignature: session.baseSignature)
+                                layoutSaveError = nil
+                            }, onClose: { layoutLibrary = nil })
                     }
-                    Text(L10n.localized(zh: "先选内置方案，也可将当前排列另存为自定义布局。方案只保存组件，不改变主题、笔记或任务。",
-                        en: "Choose a template or save the current arrangement. Layouts only store widgets, not your theme, notes, or tasks."))
+                    Text(L10n.localized(zh: "可在方案库导入或分享布局。先预览再应用，之后可撤销上一次布局切换。",
+                        en: "Import or share layouts in the library. Preview before applying and undo the last layout change here."))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 8)

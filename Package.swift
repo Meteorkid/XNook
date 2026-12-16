@@ -33,7 +33,8 @@ let package = Package(
             dependencies: ["MeteorLicenseCore", "CMediaRemote"],
             path: "Sources/XNook",
             resources: [
-                .copy("Resources/MediaRemoteBridge/run.pl")
+                .copy("Resources/MediaRemoteBridge/run.pl"),
+                .copy("Resources/LayoutGallery.json")
             ]
         ),
         // 发码工具：持有私钥，仅作者本人使用，不随 App 分发。

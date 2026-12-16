@@ -27,6 +27,7 @@ swift build --scratch-path "${BUILD_DIR}" -c release "$@" 2>&1
 mkdir -p "${MACOS}"
 mkdir -p "${RESOURCES}"
 cp "scripts/claude-stop-hook.py" "${RESOURCES}/claude-stop-hook.py"
+cp "Sources/XNook/Resources/LayoutGallery.json" "${RESOURCES}/LayoutGallery.json"
 
 # Copy executable
 cp "${BUILD_DIR}/release/XNook" "${MACOS}/${APP_NAME}"

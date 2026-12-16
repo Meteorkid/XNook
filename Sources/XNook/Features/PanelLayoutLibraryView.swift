@@ -1,8 +1,17 @@
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @Observable @MainActor
-final class PanelLayoutLibrarySession {
+final class PanelLayoutLibrarySession: Identifiable {
+    let id = UUID()
+    let baseSignature: String
+    enum Section: Hashable { case library, gallery }
+    enum Detail {
+        case preview(PanelLayoutPackage, fromFile: Bool)
+        case share(PanelLayoutPackage)
+    }
+
     enum Selection: Equatable {
         case template(PanelLayoutTemplate)
         case saved(UUID)
@@ -10,30 +19,83 @@ final class PanelLayoutLibrarySession {
 
     enum PendingAction {
         case apply(PanelLayoutConfiguration)
-        case update(UUID)
-        case delete(UUID)
+        case update(SavedPanelLayout)
+        case delete(SavedPanelLayout)
     }
 
     var selection: Selection = .template(.standard)
+    var section: Section = .library
+    var detail: Detail?
+    var importName = ""
+    var isImporting = false
     var pendingAction: PendingAction?
     var renamingID: UUID?
     var renameText = ""
     var errorMessage: String?
     var statusMessage: String?
 
-    init(currentLayout: PanelLayoutConfiguration, store: PanelLayoutProfileStore) {
-        if let profile = store.profiles.first(where: { $0.configuration == currentLayout }) {
+    init(currentLayout: PanelLayoutConfiguration, store: PanelLayoutProfileStore, startInGallery: Bool = false) {
+        baseSignature = currentLayout.signature
+        section = startInGallery ? .gallery : .library
+        if let profile = store.matchingProfile(for: currentLayout) {
             selection = .saved(profile.id)
         } else if let template = PanelLayoutTemplate.allCases.first(where: { $0.configuration == currentLayout }) {
             selection = .template(template)
         }
     }
 
-    func configuration(in store: PanelLayoutProfileStore) -> PanelLayoutConfiguration? {
-        switch selection {
-        case .template(let template): return template.configuration
-        case .saved(let id): return store.profiles.first { $0.id == id }?.configuration
+    func showPreview(_ package: PanelLayoutPackage, fromFile: Bool, store: PanelLayoutProfileStore) {
+        store.reload()
+        importName = store.suggestedName(for: package.displayName)
+        errorMessage = nil
+        statusMessage = nil
+        detail = .preview(package, fromFile: fromFile)
+    }
+
+    func importFile(_ url: URL, store: PanelLayoutProfileStore) async {
+        guard !isImporting else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            let package = try await Task.detached(priority: .userInitiated) {
+                try PanelLayoutPackage.read(from: url)
+            }.value
+            showPreview(package, fromFile: true, store: store)
+        } catch {
+            errorMessage = error.localizedDescription
         }
+    }
+
+    func addPreview(store: PanelLayoutProfileStore, selecting existing: SavedPanelLayout? = nil) {
+        guard case .preview(let package, _) = detail else { return }
+        do {
+            let profile = try store.addSharedLayout(package.configuration, name: importName, selecting: existing)
+            selection = .saved(profile.id)
+            section = .library
+            detail = nil
+            errorMessage = nil
+            statusMessage = L10n.localized(zh: "已选中「\(profile.name)」，面板尚未更改。",
+                                           en: "Selected “\(profile.name)”. Your panel is unchanged.")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func beginShare(_ layout: PanelLayoutConfiguration, name: String) {
+        errorMessage = nil
+        statusMessage = nil
+        detail = .share(PanelLayoutPackage(name: name, configuration: layout))
+    }
+
+    func selectedLayout(in store: PanelLayoutProfileStore) -> (name: String, configuration: PanelLayoutConfiguration)? {
+        switch selection {
+        case .saved(let id): return store.profiles.first { $0.id == id }.map { ($0.name, $0.configuration) }
+        case .template(let template): return (template.localizedName, template.configuration)
+        }
+    }
+
+    func configuration(in store: PanelLayoutProfileStore) -> PanelLayoutConfiguration? {
+        selectedLayout(in: store)?.configuration
     }
 
     func requestApply(store: PanelLayoutProfileStore, currentLayout: PanelLayoutConfiguration,
@@ -43,10 +105,10 @@ final class PanelLayoutLibrarySession {
             errorMessage = PanelLayoutProfileError.notFound.localizedDescription
             return
         }
-        if hasUnsavedChanges && configuration != currentLayout {
+        if hasUnsavedChanges && configuration.signature != currentLayout.signature {
             pendingAction = .apply(configuration)
         } else {
-            apply(configuration, onApply: onApply, onClose: onClose)
+            apply(configuration, store: store, onApply: onApply, onClose: onClose)
         }
     }
 
@@ -58,14 +120,14 @@ final class PanelLayoutLibrarySession {
         do {
             switch action {
             case .apply(let configuration):
-                apply(configuration, onApply: onApply, onClose: onClose)
+                apply(configuration, store: store, onApply: onApply, onClose: onClose)
                 return
-            case .update(let id):
-                try store.update(id: id, configuration: currentLayout)
-            case .delete(let id):
-                try store.delete(id: id)
-                if selection == .saved(id) { selection = .template(.standard) }
-                if renamingID == id { renamingID = nil }
+            case .update(let profile):
+                try store.update(id: profile.id, configuration: currentLayout, expecting: profile)
+            case .delete(let profile):
+                try store.delete(id: profile.id, expecting: profile)
+                if selection == .saved(profile.id) { selection = .template(.standard) }
+                if renamingID == profile.id { renamingID = nil }
             }
             errorMessage = nil
         } catch {
@@ -103,8 +165,16 @@ final class PanelLayoutLibrarySession {
         }
     }
 
-    private func apply(_ configuration: PanelLayoutConfiguration,
+    private func apply(_ configuration: PanelLayoutConfiguration, store: PanelLayoutProfileStore,
                        onApply: (PanelLayoutConfiguration) throws -> Void, onClose: () -> Void) {
+        // 草稿二次确认期间也可能有另一窗口更新或删除方案。
+        if case .saved = selection {
+            store.reload()
+            guard store.canEdit, self.configuration(in: store)?.signature == configuration.signature else {
+                errorMessage = store.loadError ?? PanelLayoutProfileError.changed.localizedDescription
+                return
+            }
+        }
         do {
             try onApply(configuration)
             errorMessage = nil
@@ -124,9 +194,10 @@ struct PanelLayoutLibraryView: View {
     let onApply: (PanelLayoutConfiguration) throws -> Void
     let onClose: () -> Void
     @State private var session: PanelLayoutLibrarySession
+    @State private var showsImporter = false
 
     init(store: PanelLayoutProfileStore, currentLayout: PanelLayoutConfiguration,
-         isEditing: Bool = false, hasUnsavedChanges: Bool = false,
+         isEditing: Bool = false, hasUnsavedChanges: Bool = false, session: PanelLayoutLibrarySession? = nil,
          onApply: @escaping (PanelLayoutConfiguration) throws -> Void, onClose: @escaping () -> Void) {
         self.store = store
         self.currentLayout = currentLayout
@@ -134,43 +205,37 @@ struct PanelLayoutLibraryView: View {
         self.hasUnsavedChanges = hasUnsavedChanges
         self.onApply = onApply
         self.onClose = onClose
-        _session = State(initialValue: PanelLayoutLibrarySession(currentLayout: currentLayout, store: store))
+        _session = State(initialValue: session ?? PanelLayoutLibrarySession(currentLayout: currentLayout, store: store))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionTitle(L10n.localized(zh: "内置布局", en: "Built-in Layouts"))
-                    ForEach(PanelLayoutTemplate.allCases) { template in
-                        layoutRow(selection: .template(template), name: template.localizedName,
-                                  summary: template.summary, configuration: template.configuration,
-                                  identifier: template.rawValue)
-                    }
-                    sectionTitle(L10n.localized(zh: "我的布局", en: "My Layouts"))
-                        .padding(.top, 8)
-                    if store.profiles.isEmpty {
-                        Text(L10n.localized(zh: "将当前布局另存为方案，随时切换回来。",
-                                            en: "Save your current layout to return to it anytime."))
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 8)
-                    }
-                    ForEach(store.profiles) { profile in
-                        layoutRow(selection: .saved(profile.id), name: profile.name,
-                                  summary: profileSummary(profile),
-                                  configuration: profile.configuration, identifier: profile.id.uuidString,
-                                  profile: profile)
-                    }
+            switch session.detail {
+            case .preview(let package, let fromFile):
+                PanelLayoutPreview(package: package, fromFile: fromFile, current: currentLayout,
+                                   session: session, store: store)
+            case .share(let package):
+                PanelLayoutShareView(package: package) {
+                    session.detail = nil
+                    session.statusMessage = L10n.localized(zh: "已导出布局文件。", en: "Layout exported.")
                 }
-                .padding(16)
+            case nil:
+                if session.section == .gallery {
+                    PanelLayoutGalleryView(session: session, store: store)
+                } else {
+                    library
+                    Divider()
+                    footer
+                }
             }
-            .frame(maxHeight: .infinity)
-            .expandedPanelDebugFrame(id: "panelLayoutLibraryScroll")
-            Divider()
-            footer
+            if let error = session.errorMessage {
+                Text(error).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .accessibilityIdentifier("panelLayoutLibraryError")
+            }
         }
         .frame(width: 520, height: 440)
         .background(IslandStyle.surface(for: colorScheme))
@@ -178,6 +243,14 @@ struct PanelLayoutLibraryView: View {
         .controlSize(.small)
         .accessibilityIdentifier("panelLayoutLibrary")
         .expandedPanelDebugFrame(id: "panelLayoutLibrary")
+        .disabled(session.isImporting)
+        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url): Task { await session.importFile(url, store: store) }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { session.errorMessage = error.localizedDescription }
+            }
+        }
         .alert(confirmationTitle, isPresented: Binding(
             get: { session.pendingAction != nil },
             set: { if !$0 { session.pendingAction = nil } }
@@ -193,10 +266,48 @@ struct PanelLayoutLibraryView: View {
     }
 
     private var header: some View {
-        HStack {
-            Label(L10n.localized(zh: "布局方案", en: "Layout Library"), systemImage: "rectangle.3.group")
-                .font(.system(size: 14, weight: .semibold))
-            Spacer()
+        HStack(spacing: 12) {
+            if let detail = session.detail {
+                Button {
+                    session.detail = nil
+                    session.errorMessage = nil
+                } label: {
+                    Label(L10n.back, systemImage: "chevron.left")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("layoutDetailBack")
+                switch detail {
+                case .preview: Text(L10n.localized(zh: "预览布局", en: "Preview Layout")).bold()
+                case .share: Text(L10n.localized(zh: "分享布局", en: "Share Layout")).bold()
+                }
+                Spacer()
+            } else {
+                Picker(L10n.localized(zh: "布局方案", en: "Layouts"), selection: $session.section) {
+                    Text(L10n.localized(zh: "方案库", en: "Library")).tag(PanelLayoutLibrarySession.Section.library)
+                    Text(L10n.localized(zh: "布局集市", en: "Gallery")).tag(PanelLayoutLibrarySession.Section.gallery)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 184)
+                .disabled(session.renamingID != nil)
+                .onChange(of: session.section) { _, _ in
+                    session.statusMessage = nil
+                    session.errorMessage = nil
+                }
+                Spacer(minLength: 0)
+                if session.isImporting {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button {
+                        session.errorMessage = nil
+                        session.statusMessage = nil
+                        showsImporter = true
+                    } label: {
+                        Label(L10n.localized(zh: "导入…", en: "Import…"), systemImage: "square.and.arrow.down")
+                    }
+                    .disabled(session.renamingID != nil)
+                    .accessibilityIdentifier("panelLayoutImport")
+                }
+                if session.section == .library { shareMenu }
+            }
             Button(action: onClose) { Image(systemName: "xmark").frame(width: 24, height: 24) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.localized(zh: "关闭布局方案", en: "Close Layout Library"))
@@ -205,15 +316,69 @@ struct PanelLayoutLibraryView: View {
         .expandedPanelDebugFrame(id: "panelLayoutLibraryHeader")
     }
 
+    private var shareMenu: some View {
+        Menu {
+            Button(isEditing ? L10n.localized(zh: "导出当前草稿", en: "Export Draft")
+                   : L10n.localized(zh: "导出当前布局", en: "Export Current Layout")) {
+                session.beginShare(currentLayout, name: L10n.localized(zh: "我的布局", en: "My Layout"))
+            }
+            if let selected = session.selectedLayout(in: store) {
+                Button(L10n.localized(zh: "导出所选方案「\(selected.name)」", en: "Export “\(selected.name)”")) {
+                    session.beginShare(selected.configuration, name: selected.name)
+                }
+            }
+        } label: {
+            Label(L10n.localized(zh: "分享", en: "Share"), systemImage: "square.and.arrow.up")
+        }
+        .fixedSize()
+        .disabled(session.renamingID != nil)
+        .accessibilityIdentifier("panelLayoutShare")
+    }
+
+    private var library: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle(L10n.localized(zh: "内置布局", en: "Built-in Layouts"))
+                    ForEach(PanelLayoutTemplate.allCases) { template in
+                        layoutRow(selection: .template(template), name: template.localizedName,
+                                  summary: template.summary, configuration: template.configuration,
+                                  identifier: template.rawValue)
+                    }
+                    sectionTitle(L10n.localized(zh: "我的布局", en: "My Layouts"))
+                        .padding(.top, 8)
+                    if store.profiles.isEmpty {
+                        Text(L10n.localized(zh: "另存当前布局，或从布局集市加入方案。",
+                                            en: "Save your current layout or add one from the gallery."))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 8)
+                    }
+                    ForEach(store.profiles) { profile in
+                        layoutRow(selection: .saved(profile.id), name: profile.name,
+                                  summary: profileSummary(profile),
+                                  configuration: profile.configuration, identifier: profile.id.uuidString,
+                                  profile: profile)
+                        .id(profile.id)
+                    }
+                }
+                .padding(16)
+            }
+            .onChange(of: session.selection, initial: true) { _, selection in
+                if case .saved(let id) = selection { proxy.scrollTo(id, anchor: .center) }
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .expandedPanelDebugFrame(id: "panelLayoutLibraryScroll")
+    }
+
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
     }
 
     private func profileSummary(_ profile: SavedPanelLayout) -> String {
         let count = profile.configuration.visibleItems.count
-        return profile.configuration.fitsContent == true
-            ? L10n.localized(zh: "\(count) 个组件 · 自动高度", en: "\(count) modules · Automatic height")
-            : L10n.localized(zh: "\(count) 个组件", en: "\(count) modules")
+        return L10n.localized(zh: "\(count) 个组件", en: "\(count) modules") + " · " + profile.configuration.layoutHeightDescription
     }
 
     private func layoutRow(selection: PanelLayoutLibrarySession.Selection, name: String, summary: String,
@@ -232,7 +397,7 @@ struct PanelLayoutLibraryView: View {
                         HStack(spacing: 6) {
                             Text(name).font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1).truncationMode(.tail)
-                            if configuration == currentLayout {
+                            if configuration.signature == currentLayout.signature {
                                 Text(L10n.localized(zh: "当前", en: "Current"))
                                     .font(.system(size: 9, weight: .medium)).foregroundStyle(.secondary)
                                     .fixedSize()
@@ -256,11 +421,11 @@ struct PanelLayoutLibraryView: View {
                 Menu {
                     Button(L10n.localized(zh: "重命名", en: "Rename")) { session.beginRename(profile) }
                     Button(L10n.localized(zh: "用当前布局更新", en: "Update with Current Layout")) {
-                        session.pendingAction = .update(profile.id)
+                        session.pendingAction = .update(profile)
                     }
                     Divider()
                     Button(L10n.localized(zh: "删除", en: "Delete"), role: .destructive) {
-                        session.pendingAction = .delete(profile.id)
+                        session.pendingAction = .delete(profile)
                     }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 24, height: 28)
@@ -278,8 +443,9 @@ struct PanelLayoutLibraryView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error = session.errorMessage ?? store.loadError {
+        let selected = session.configuration(in: store)
+        return VStack(alignment: .leading, spacing: 8) {
+            if let error = store.loadError, session.errorMessage == nil {
                 Text(error).font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("panelLayoutLibraryError")
@@ -300,9 +466,11 @@ struct PanelLayoutLibraryView: View {
                      : L10n.localized(zh: "选择方案，再应用到当前面板。", en: "Select a layout, then apply it to this panel.")))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if session.configuration(in: store)?.fitsContent == true {
-                    Text(L10n.localized(zh: "方案高度随内容适配；调整组件尺寸后保留手动高度。",
-                                        en: "Layout height follows its content. Resizing a module keeps your manual height."))
+                if selected?.willRevealHistory(comparedTo: currentLayout) == true {
+                    LayoutHistoryNotice()
+                } else if selected?.fitsContent == true {
+                    Text(L10n.localized(zh: "按内容适配高度。组件跨行错开或手动调整尺寸时保留固定高度。",
+                                        en: "Height fits content unless modules are staggered or manually resized."))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -321,7 +489,7 @@ struct PanelLayoutLibraryView: View {
                                              onApply: onApply, onClose: onClose)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(session.configuration(in: store) == nil)
+                    .disabled(selected == nil)
                     .accessibilityIdentifier("panelLayoutLibraryApply")
                 }
             }
@@ -366,33 +534,58 @@ struct PanelLayoutLibraryView: View {
 
 struct PanelLayoutThumbnail: View {
     let configuration: PanelLayoutConfiguration
-    private let width: CGFloat = 112
-    private let height: CGFloat = 56
+    var width: CGFloat = 112
+    var height: CGFloat = 56
+    var detailed = false
+
+    private func tint(_ module: PanelModuleID) -> Color {
+        guard detailed else { return .primary }
+        switch module {
+        case .media: return .pink
+        case .calendar: return .blue
+        case .notes: return .orange
+        case .tray: return .green
+        case .currentTask: return .teal
+        case .recentTasks: return .secondary
+        }
+    }
 
     var body: some View {
-        let rows = max(4, configuration.visibleItems.map { $0.row + $0.rows }.max() ?? 4)
+        let visible = configuration.visibleItems
+        let rows = max(4, visible.map { $0.row + $0.rows }.max() ?? 4)
+        let signature = configuration.signature
         ZStack(alignment: .topLeading) {
-            ForEach(0..<PanelLayoutConfiguration.columnCount, id: \.self) { column in
-                Rectangle().fill(Color.primary.opacity(0.035))
-                    .frame(width: width / 12 - 1, height: height)
-                    .offset(x: CGFloat(column) * width / 12)
+            if !detailed || visible.isEmpty {
+                ForEach(0..<PanelLayoutConfiguration.columnCount, id: \.self) { column in
+                    Rectangle().fill(Color.primary.opacity(0.035))
+                        .frame(width: width / 12 - 1, height: height)
+                        .offset(x: CGFloat(column) * width / 12)
+                }
             }
-            ForEach(configuration.visibleItems) { item in
+            ForEach(visible) { item in
                 let itemWidth = CGFloat(item.columns) * width / 12 - 2
                 let itemHeight = CGFloat(item.rows) * height / CGFloat(rows) - 2
-                RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.15))
+                RoundedRectangle(cornerRadius: detailed ? 6 : 3).fill(tint(item.id).opacity(0.15))
                     .overlay {
                         if itemHeight >= 10 {
-                            Image(systemName: item.id.icon)
-                                .font(.system(size: min(11, itemHeight - 4))).foregroundStyle(.secondary)
+                            VStack(spacing: 4) {
+                                Image(systemName: item.id.icon)
+                                    .font(.system(size: min(detailed ? 16 : 11, itemHeight - 4)))
+                                    .foregroundStyle(detailed ? tint(item.id) : .secondary)
+                                if detailed && width >= 260 && itemHeight >= 39 && itemWidth > 75 {
+                                    Text(item.id.localizedName).font(.caption.weight(.medium)).lineLimit(1)
+                                }
+                            }
                         }
                     }
                     .frame(width: itemWidth, height: max(1, itemHeight))
+                    .expandedPanelDebugFrame(id: "thumbItem-\(signature)-\(item.id.rawValue)")
                     .offset(x: CGFloat(item.column) * width / 12 + 1,
                             y: CGFloat(item.row) * height / CGFloat(rows) + 1)
             }
         }
-        .frame(width: width, height: height)
+        .frame(width: width, height: height, alignment: .topLeading)
+        .expandedPanelDebugFrame(id: "thumb-\(signature)")
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
     }

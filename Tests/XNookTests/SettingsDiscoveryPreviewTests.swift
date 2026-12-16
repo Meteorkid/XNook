@@ -16,6 +16,8 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
         let suite = "XNook.SettingsDiscoveryPreview.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         SettingsDefaults.register(on: defaults)
+        let layouts = PanelLayoutStore(defaults: defaults)
+        try layouts.apply(PanelLayoutTemplate.media.configuration, replacingSignature: layouts.configuration.signature)
         defaults.set(true, forKey: "reduceMotion")
         let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         defer {
@@ -57,6 +59,10 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 defer { theme.stopObservingSystemAppearance(); window.contentView = nil; window.close() }
                 let suffix = "\(language)-\(scheme == .dark ? "dark" : "light")"
                 settle(host)
+                for pane in SettingsPane.allCases {
+                    let title = try XCTUnwrap(geometry.frames["settingsPaneTitle-" + pane.rawValue])
+                    XCTAssertLessThanOrEqual(title.height, 18, "工具栏标题不能折行：\(pane.title)")
+                }
                 XCTAssertEqual(permissions.loginItems, .requiresApproval)
                 calendarStatus = .fullAccess
                 NotificationCenter.default.post(name: .EKEventStoreChanged, object: nil)
@@ -80,7 +86,7 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 try capture(host, at: output.appendingPathComponent("search-\(suffix).png"))
 
                 let ids = ["panelBaseHeight", "lyricsOffset", "expandedInactivity", "permission-calendar",
-                    "islandBackgroundStyle", "islandGlassDepth", "panelLayoutEditor", "panelAutoSize",
+                    "islandBackgroundStyle", "islandGlassDepth", "panelLayoutLibrary", "panelLayoutEditor", "panelAutoSize",
                     "activityNotificationsEnabled", "calendarReminderActivityEnabled", "claudeCompletionEnabled", "globalPanelShortcut",
                     "showTaskInboxShortcut"]
                 for id in ids {

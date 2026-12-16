@@ -110,8 +110,41 @@ final class PanelLayoutProfileStore {
     @discardableResult
     func saveNew(configuration: PanelLayoutConfiguration, name: String? = nil) throws -> SavedPanelLayout {
         try prepareToWrite()
+        return try insert(configuration: configuration, name: name ?? nextDefaultName())
+    }
+
+    func matchingProfile(for layout: PanelLayoutConfiguration) -> SavedPanelLayout? {
+        let target = layout.signature
+        return profiles.first { $0.configuration.signature == target }
+    }
+
+    func suggestedName(for name: String) -> String {
+        let names = Set(profiles.map { Self.nameKey($0.name) })
+        var candidate = name
+        var index = 2
+        while names.contains(Self.nameKey(candidate)) {
+            let suffix = " (\(index))"
+            candidate = String(name.prefix(Self.maximumNameLength - suffix.count)) + suffix
+            index += 1
+        }
+        return candidate
+    }
+
+    /// 预览期间另一窗口也可能加入同一份布局。只复用完全相同的排列，不按名称覆盖。
+    func addSharedLayout(_ layout: PanelLayoutConfiguration, name: String,
+                         selecting existing: SavedPanelLayout? = nil) throws -> SavedPanelLayout {
+        try prepareToWrite(expecting: existing)
+        if let existing {
+            guard existing.configuration.signature == layout.signature else { throw PanelLayoutProfileError.changed }
+            return existing
+        }
+        if let saved = matchingProfile(for: layout) { return saved }
+        return try insert(configuration: layout, name: name)
+    }
+
+    private func insert(configuration: PanelLayoutConfiguration, name: String) throws -> SavedPanelLayout {
         guard profiles.count < Self.maximumProfiles else { throw PanelLayoutProfileError.tooManyProfiles }
-        let name = try validatedName(name ?? nextDefaultName())
+        let name = try validatedName(name)
         try configuration.validate()
         let profile = SavedPanelLayout(id: UUID(), name: name, configuration: configuration)
         try persist(profiles + [profile])
@@ -130,8 +163,8 @@ final class PanelLayoutProfileStore {
         try persist(updated)
     }
 
-    func update(id: UUID, configuration: PanelLayoutConfiguration) throws {
-        try prepareToWrite()
+    func update(id: UUID, configuration: PanelLayoutConfiguration, expecting original: SavedPanelLayout? = nil) throws {
+        try prepareToWrite(expecting: original)
         guard let index = profiles.firstIndex(where: { $0.id == id }) else {
             throw PanelLayoutProfileError.notFound
         }
@@ -142,16 +175,17 @@ final class PanelLayoutProfileStore {
         try persist(updated)
     }
 
-    func delete(id: UUID) throws {
-        try prepareToWrite()
+    func delete(id: UUID, expecting original: SavedPanelLayout? = nil) throws {
+        try prepareToWrite(expecting: original)
         guard profiles.contains(where: { $0.id == id }) else { throw PanelLayoutProfileError.notFound }
         try persist(profiles.filter { $0.id != id })
     }
 
-    private func prepareToWrite() throws {
+    private func prepareToWrite(expecting original: SavedPanelLayout? = nil) throws {
         // 多个窗口各持有一个 store 时，先合入其他窗口最近保存的方案。
         reload()
         guard canEdit else { throw PanelLayoutProfileError.unavailable }
+        if let original, !profiles.contains(original) { throw PanelLayoutProfileError.changed }
     }
 
     private func validatedName(_ name: String, excluding id: UUID? = nil) throws -> String {
@@ -221,7 +255,7 @@ final class PanelLayoutProfileStore {
 enum PanelLayoutProfileError: LocalizedError, Equatable {
     case unsupportedVersion(Int)
     case unreadableStorage, invalidLibrary, storageTooLarge, unavailable
-    case emptyName, nameTooLong, invalidName, duplicateName, tooManyProfiles, notFound
+    case emptyName, nameTooLong, invalidName, duplicateName, tooManyProfiles, notFound, changed
 
     var errorDescription: String? {
         switch self {
@@ -254,6 +288,9 @@ enum PanelLayoutProfileError: LocalizedError, Equatable {
                                   en: "You can save up to 50 layouts. Delete an unused layout first.")
         case .notFound:
             return L10n.localized(zh: "此布局方案已不存在，请重新选择。", en: "This layout no longer exists. Select another layout.")
+        case .changed:
+            return L10n.localized(zh: "方案已在其他窗口更改，请检查后重新选择。",
+                                  en: "This layout changed in another window. Review it and select again.")
         }
     }
 }

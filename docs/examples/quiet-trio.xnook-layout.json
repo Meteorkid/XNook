@@ -1,0 +1,22 @@
+{
+  "format": "xnook.layout",
+  "version": 1,
+  "revision": 1,
+  "name": "清爽三栏",
+  "nameEN": "Quiet Trio",
+  "author": "X Nook",
+  "summary": "只显示媒体、日历与文件托盘。",
+  "summaryEN": "Media, calendar and the file tray only.",
+  "configuration": {
+    "version": 1,
+    "fitsContent": true,
+    "items": [
+      { "id": "media", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": true },
+      { "id": "calendar", "column": 4, "row": 0, "columns": 4, "rows": 4, "isVisible": true },
+      { "id": "notes", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+      { "id": "tray", "column": 8, "row": 0, "columns": 4, "rows": 4, "isVisible": true },
+      { "id": "currentTask", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false },
+      { "id": "recentTasks", "column": 0, "row": 0, "columns": 4, "rows": 4, "isVisible": false }
+    ]
+  }
+}

@@ -74,6 +74,94 @@ final class PanelDefaultContentFitNativeTests: XCTestCase {
         }
     }
 
+    func testOptionalPluginStripReflowsWithoutChangingTheOriginalGridOrMediaDetail() throws {
+        try requireRendering()
+        let fixture = try WorkflowPreviewFixture(historyCount: 0, trayFileCount: 0, calendarEventTitles: [])
+        defer { fixture.cleanUp() }
+        fixture.defaults.set(true, forKey: "panelAutoSize")
+        fixture.defaults.set(false, forKey: "showTaskInboxShortcut")
+        fixture.defaults.set(true, forKey: "reduceMotion")
+        let store = PanelLayoutStore(defaults: fixture.defaults)
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let layout = try PanelLayoutPackage.read(from: source.appendingPathComponent("docs/examples/quiet-trio.xnook-layout.json")).configuration
+        try store.save(layout)
+        let original = fixture.defaults.data(forKey: PanelLayoutStore.storageKey)
+        let plugins = PanelPluginStore(defaults: fixture.defaults)
+        try plugins.perform(.save(.sample(.dualClock, now: .now)), expecting: plugins.library)
+        let deadline = PanelPluginConfiguration.minute(Date().addingTimeInterval(173_700))
+        try plugins.perform(.save(.countdown(title: "设计评审", deadline: deadline)), expecting: plugins.library)
+        try withHost(fixture: fixture, store: store, scheme: .dark) { host, window, model, record in
+            model.plugins = plugins
+            settle(host)
+            let initial = try XCTUnwrap(record.measurement)
+            XCTAssertNil(record.frames["pluginOverview-dualClock"])
+            let base = try XCTUnwrap(record.frames["panelModule-media"])
+            try plugins.perform(.overview(.dualClock, true), expecting: plugins.library)
+            settle(host)
+            XCTAssertNotNil(record.frames["pluginOverview-dualClock"])
+            XCTAssertNil(record.frames["pluginOverview-countdown"])
+            try plugins.perform(.overview(.countdown, true), expecting: plugins.library)
+            settle(host)
+            let current = try XCTUnwrap(record.measurement)
+            XCTAssertEqual(current.layoutSignature, initial.layoutSignature + plugins.library.overviewSignature)
+            XCTAssertEqual(current.height, initial.height + PanelPluginStrip.cardHeight + ExpandedPanelLayout.columnSpacing, accuracy: 1)
+            let clock = try XCTUnwrap(record.frames["pluginOverview-dualClock"])
+            let countdown = try XCTUnwrap(record.frames["pluginOverview-countdown"])
+            XCTAssertEqual(clock.minY, countdown.minY, accuracy: 0.5)
+            XCTAssertLessThan(clock.maxX, countdown.minX)
+            let media = try XCTUnwrap(record.frames["panelModule-media"])
+            XCTAssertGreaterThan(media.minY, clock.maxY)
+            XCTAssertEqual(media.width, base.width, accuracy: 0.5)
+            try assertContainedModules(record, configuration: layout)
+            if let path = ProcessInfo.processInfo.environment["XNOOK_UI_EVIDENCE_DIR"] {
+                model.height = ceil(current.height)
+                window.setContentSize(CGSize(width: model.width, height: model.height))
+                settle(host)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: path).appendingPathComponent("plugins-overview.png"))
+            }
+            model.height = 1600
+            model.width = 400
+            window.setContentSize(CGSize(width: model.width, height: model.height))
+            settle(host)
+            let stacked = try XCTUnwrap(record.frames["pluginOverview-countdown"])
+            XCTAssertGreaterThan(stacked.minY, try XCTUnwrap(record.frames["pluginOverview-dualClock"]).maxY)
+            XCTAssertGreaterThan(try XCTUnwrap(record.frames["panelModule-media"]).minY, stacked.maxY)
+            model.selected = .media
+            settle(host)
+            XCTAssertNil(record.frames["pluginOverview-countdown"])
+            XCTAssertFalse(try XCTUnwrap(record.measurement).layoutSignature.contains("|plugins="))
+            model.selected = nil
+            XCTAssertEqual(fixture.defaults.data(forKey: PanelLayoutStore.storageKey), original)
+            var hidden = layout
+            for index in hidden.items.indices { hidden.items[index].isVisible = false }
+            try store.save(hidden)
+            settle(host)
+            XCTAssertNotNil(record.frames["pluginOverview-dualClock"])
+            XCTAssertNil(record.frames["panelModule-media"])
+            let pluginOnly = ExpandedPanelLayout.headerHeight + ExpandedPanelLayout.outerPadding * 2
+                + PanelPluginStrip.height(count: 2, width: 384)
+            XCTAssertEqual(try XCTUnwrap(record.measurement).height, pluginOnly, accuracy: 1,
+                           "仅显示插件应完全收紧，\(String(describing: record.measurement))，\(record.frames)")
+            try store.save(layout)
+            try plugins.perform(.enable(.dualClock, false), expecting: plugins.library)
+            try plugins.perform(.remove(.countdown), expecting: plugins.library)
+            model.width = 800
+            window.setContentSize(CGSize(width: model.width, height: model.height))
+            settle(host)
+            XCTAssertNil(record.frames["pluginOverview-countdown"])
+            XCTAssertNil(record.frames["pluginOverview-dualClock"])
+            XCTAssertEqual(record.measurement?.layoutSignature, initial.layoutSignature)
+            XCTAssertEqual(try XCTUnwrap(record.measurement).height, initial.height, accuracy: 1)
+            let final = try XCTUnwrap(fixture.defaults.data(forKey: PanelLayoutStore.storageKey))
+            XCTAssertEqual(try JSONDecoder().decode(PanelLayoutConfiguration.self, from: final),
+                           try JSONDecoder().decode(PanelLayoutConfiguration.self, from: XCTUnwrap(original)))
+        }
+    }
+
     func testContentTransitionsAndAutomaticTogglePreserveTaskResourcesAndStableRowCounts() throws {
         try requireRendering()
         let fixture = try WorkflowPreviewFixture(historyCount: 5, trayFileCount: 6)
@@ -361,6 +449,7 @@ final class PanelDefaultContentFitNativeTests: XCTestCase {
 
 @MainActor @Observable
 private final class DefaultContentFitModel {
+    var plugins: PanelPluginStore?
     var width: CGFloat = 800
     var height: CGFloat = 1600
     var selected: NotchContentView.WidgetType?
@@ -394,7 +483,8 @@ private struct DefaultContentFitSurface: View {
             showHistory: true, historyDisplayLimit: 5, onCreateLinkedNote: { false }, onLinkTrayFiles: {},
             onEndSession: {}, onOpenNote: { _ in false }, onOpenFile: { _ in false }, onStartFocus: { _ in },
             onInteractionChanged: { _ in }, onLinksPresentationChanged: { _ in }, onSettings: {}, onClose: {},
-            onMeasurement: { record.measurement = $0 }, layoutStore: store, focusResources: resources, pendingTasks: pending)
+            onMeasurement: { record.measurement = $0 }, layoutStore: store, focusResources: resources, pendingTasks: pending,
+            plugins: model.plugins)
             .frame(width: model.width, height: model.height, alignment: .top)
             .background(IslandStyle.surface(for: scheme))
             .environment(\.colorScheme, scheme)

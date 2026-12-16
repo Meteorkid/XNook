@@ -5,6 +5,65 @@ import XCTest
 
 @MainActor
 final class PanelExpansionNativeTests: XCTestCase {
+    func testPinnedControlsStayInsideActualPillAndDoNotOverwriteSmallDimensions() throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("需要真实胶囊离屏几何测量")
+        }
+        _ = NSApplication.shared
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        for (width, height) in [(40.0, 8.0), (60.0, 24.0), (180.0, 32.0), (276.0, 40.0)] {
+            var options = original
+            options["islandWidth"] = width
+            options["islandHeight"] = height
+            UserDefaults.standard.setVolatileDomain(options, forName: UserDefaults.argumentDomain)
+            let fixture = try WorkflowPreviewFixture(historyCount: 0, trayFileCount: 0, mediaHasContent: false, calendarEventTitles: [])
+            defer { fixture.cleanUp() }
+            fixture.defaults.set(false, forKey: "showLyrics")
+            fixture.defaults.set(false, forKey: "showTickerLine")
+            fixture.defaults.set(false, forKey: "showLiveCaptions")
+            fixture.defaults.set(false, forKey: "hoverToExpandPanel")
+            let plugins = PanelPluginStore(defaults: fixture.defaults)
+            for id in PanelPluginID.allCases {
+                try plugins.perform(.save(.sample(id, now: .now)), expecting: plugins.library)
+            }
+            try plugins.perform(.pin(.dualClock, true), expecting: plugins.library)
+            var frames: [String: CGRect] = [:]
+            let content = NotchContentView(mediaManager: fixture.media, calendarManager: fixture.calendar,
+                notesManager: fixture.notes, trayManager: fixture.tray, focusSessionManager: fixture.focus,
+                taskInbox: PendingTaskCoordinator(pending: PendingTaskManager(
+                    storageURL: fixture.directory.appendingPathComponent("pending.json")), focus: fixture.focus),
+                pluginStore: plugins)
+                .defaultAppStorage(fixture.defaults)
+                .environment(\.reportsExpandedPanelDebugGeometry, true)
+                .coordinateSpace(name: "expandedPanelDebugGeometry")
+                .onPreferenceChange(ExpandedPanelDebugGeometryKey.self) { frames = $0 }
+            let host = NSHostingView(rootView: content)
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 640, height: 160),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.contentView = nil; window.close() }
+            for id in PanelPluginID.allCases {
+                try plugins.perform(.pin(id, true), expecting: plugins.library)
+                for _ in 0..<5 {
+                    host.layoutSubtreeIfNeeded()
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+                }
+                let pill = try XCTUnwrap(frames["collapsedPillBounds"])
+                let button = try XCTUnwrap(frames["pluginLineButton"])
+                let text = try XCTUnwrap(frames["pluginPinned-" + id.rawValue])
+                XCTAssertGreaterThanOrEqual(button.width, 112)
+                XCTAssertGreaterThanOrEqual(button.minY - pill.minY, 32)
+                XCTAssertTrue(pill.insetBy(dx: -0.5, dy: -0.5).contains(button), "pill=\(pill), button=\(button)")
+                XCTAssertTrue(button.insetBy(dx: -0.5, dy: -0.5).contains(text))
+                XCTAssertEqual(UserDefaults.standard.double(forKey: "islandWidth"), width)
+                XCTAssertEqual(UserDefaults.standard.double(forKey: "islandHeight"), height)
+            }
+            XCTAssertFalse(window.isVisible)
+        }
+    }
+
     func testNewDownwardScrollCanReopenImmediatelyAfterCollapse() async throws {
         guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
             throw XCTSkip("使用 XNOOK_RENDER_UI=1 执行面板展开离屏验收")
@@ -154,7 +213,14 @@ final class PanelExpansionNativeTests: XCTestCase {
         try await verifyExpansion(measureScrolls: true)
     }
 
-    private func verifyExpansion(measureScrolls: Bool = false) async throws {
+    func testLocalScrollWithPinnedClockAndBothPluginsInOverview() async throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_MEASURE_SCROLL"] == "1" else {
+            throw XCTSkip("需要启用合成下滑计时")
+        }
+        try await verifyExpansion(measureScrolls: true, withPlugins: true)
+    }
+
+    private func verifyExpansion(measureScrolls: Bool = false, withPlugins: Bool = false) async throws {
         guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
             throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证原生居中展开")
         }
@@ -171,6 +237,16 @@ final class PanelExpansionNativeTests: XCTestCase {
         fixture.defaults.set(false, forKey: "panelAutoSize")
         fixture.defaults.set(true, forKey: "scrollDownToExpandPanel")
 
+        let plugins = PanelPluginStore(defaults: fixture.defaults)
+        if withPlugins {
+            fixture.defaults.set(false, forKey: "showTickerLine")
+            fixture.defaults.set(false, forKey: "showLyrics")
+            for id in PanelPluginID.allCases {
+                try plugins.perform(.save(.sample(id, now: .now)), expecting: plugins.library)
+                try plugins.perform(.overview(id, true), expecting: plugins.library)
+            }
+            try plugins.perform(.pin(.dualClock, true), expecting: plugins.library)
+        }
         let screen = NSScreen.main?.frame
         let window = NotchWindow(pointerLocation: {
             guard let screen else { return .zero }
@@ -187,7 +263,7 @@ final class PanelExpansionNativeTests: XCTestCase {
             window?.resizeToFit(contentWidth: width, contentHeight: height, display: display)
         }, mediaManager: fixture.media, calendarManager: fixture.calendar, notesManager: fixture.notes,
             trayManager: fixture.tray, focusSessionManager: fixture.focus, enabledWidgets: [.media, .calendar, .tray],
-            taskInbox: taskInbox)
+            taskInbox: taskInbox, pluginStore: plugins)
             .defaultAppStorage(fixture.defaults)
         let host = NotchHostingView(rootView: view)
         host.frame = container.bounds
@@ -213,6 +289,10 @@ final class PanelExpansionNativeTests: XCTestCase {
         }
         let source = screenFrame()
         XCTAssertGreaterThan(source.width, 0)
+        if withPlugins {
+            XCTAssertGreaterThanOrEqual(source.height, IslandSizeCalculator.collapsedShapeHeight + 21)
+            XCTAssertEqual(plugins.library.overview.count, 2)
+        }
 
         if measureScrolls {
             // 只发给本进程的透明测试窗口，事件返回后立刻退出，避免下一帧获取键盘焦点。
@@ -241,7 +321,7 @@ final class PanelExpansionNativeTests: XCTestCase {
                 let start = try XCTUnwrap(samples.first { $0.stage == .animationStart })
                 XCTAssertEqual(start.source, .scroll)
                 XCTAssertEqual(recognition.expansion, start.expansion)
-                print("Synthetic local scroll run=\(run) recognizedMS=\(recognition.milliseconds) animationStartMS=\(start.milliseconds)")
+                print("Synthetic local scroll run=\(run) recognizedMS=\(recognition.milliseconds) animationStartMS=\(start.milliseconds) plugins=\(withPlugins)")
                 XCTAssertLessThanOrEqual(start.milliseconds, 37)
             }
             return

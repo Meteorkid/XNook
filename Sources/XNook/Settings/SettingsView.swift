@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var panelLayoutStore: PanelLayoutStore
     @State private var layoutProfiles: PanelLayoutProfileStore
     @State private var layoutLibrary: PanelLayoutLibrarySession?
+    @State private var showsPlugins = false
+    @State private var plugins: PanelPluginStore
     @State private var layoutSaveError: String?
     @AppStorage("panelLayout.v1") private var panelLayoutData = Data()
     private let readPanelSizeLimit: @MainActor () -> CGSize
@@ -35,6 +37,7 @@ struct SettingsView: View {
         self.readPanelSizeLimit = readPanelSizeLimit
         _panelLayoutStore = State(initialValue: PanelLayoutStore(defaults: layoutDefaults))
         _layoutProfiles = State(initialValue: PanelLayoutProfileStore(defaults: layoutDefaults))
+        _plugins = State(initialValue: PanelPluginStore(defaults: layoutDefaults))
         _search = State(initialValue: search ?? SettingsSearchState())
         _permissions = State(initialValue: permissions ?? SettingsPermissions())
         _globalPanelShortcut = State(initialValue: globalPanelShortcut ?? AppDelegate.shared?.globalPanelShortcut
@@ -719,6 +722,18 @@ struct SettingsView: View {
 
             section(L10n.sectionWidgets) {
                 card {
+                    settingRow(L10n.pluginMarket, id: "panelPlugins",
+                               description: L10n.localized(zh: "添加双城时钟和项目倒计时，按需放在概览或收起的小岛上。",
+                                                           en: "Add a world clock or countdown and choose where it appears.")) {
+                        Button { showsPlugins = true } label: {
+                            Label(L10n.localized(zh: "添加与管理…", en: "Add & Manage…"), systemImage: "puzzlepiece.extension")
+                        }
+                        .accessibilityIdentifier("settingsPanelPlugins")
+                        .sheet(isPresented: $showsPlugins) {
+                            StandalonePluginCenter(store: plugins) { showsPlugins = false }
+                        }
+                    }
+                    dividerLine
                     Text(L10n.settingsModuleChangesHint)
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -758,7 +773,7 @@ struct SettingsView: View {
                     .settingsSearchTarget(id: "panelLayoutLibrary", highlightedID: search.targetID)
                     .sheet(item: $layoutLibrary) { session in
                         PanelLayoutLibraryView(store: layoutProfiles, currentLayout: panelLayoutStore.configuration,
-                            session: session,
+                            session: session, plugins: plugins,
                             onApply: { configuration in
                                 try panelLayoutStore.apply(configuration, replacingSignature: session.baseSignature)
                                 layoutSaveError = nil

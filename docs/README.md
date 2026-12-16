@@ -7,6 +7,7 @@
 - [架构说明](ARCHITECTURE.md)
 - [使用工作流](WORKFLOWS.md)
 - [布局集市和文件分享](layout-gallery.md)
+- [双城时钟与项目倒计时插件](native-plugins.md)
 - [路线图](ROADMAP.md)
 - [功能对比](COMPARISON.md)
 - [2026 年 11 月竞品研究](COMPETITIVE-RESEARCH-2026-11.md)

@@ -21,6 +21,8 @@ final class SettingsDiscoveryTests: XCTestCase {
                 ("网格", "panelLayoutEditor"), ("grid layout", "panelLayoutEditor"),
                 ("自定义布局", "panelLayoutLibrary"), ("layout profiles", "panelLayoutLibrary"),
                 ("布局集市", "panelLayoutLibrary"), ("分享", "panelLayoutLibrary"),
+                ("插件集市", "panelPlugins"), ("双城时钟", "panelPlugins"), ("倒计时", "panelPlugins"),
+                ("world clock", "panelPlugins"), ("project countdown", "panelPlugins"),
                 ("layout import", "panelLayoutLibrary"), ("undo layout", "panelLayoutLibrary"),
                 ("待办入口", "showTaskInboxShortcut"), ("inbox shortcut", "showTaskInboxShortcut"),
                 ("封面柔光", "mediaAmbientStyle"), ("moving blur", "mediaAmbientStyle"),

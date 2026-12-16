@@ -86,7 +86,7 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 try capture(host, at: output.appendingPathComponent("search-\(suffix).png"))
 
                 let ids = ["panelBaseHeight", "lyricsOffset", "expandedInactivity", "permission-calendar",
-                    "islandBackgroundStyle", "islandGlassDepth", "panelLayoutLibrary", "panelLayoutEditor", "panelAutoSize",
+                    "islandBackgroundStyle", "islandGlassDepth", "panelPlugins", "panelLayoutLibrary", "panelLayoutEditor", "panelAutoSize",
                     "activityNotificationsEnabled", "calendarReminderActivityEnabled", "claudeCompletionEnabled", "globalPanelShortcut",
                     "showTaskInboxShortcut"]
                 for id in ids {

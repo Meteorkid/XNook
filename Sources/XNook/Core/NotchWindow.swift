@@ -144,10 +144,15 @@ final class NotchWindow: NSPanel {
         }
     }
     /// 正在切换应用时临时禁用 activeSpaceDidChange 的自动显示
-    var isSwitchingApps = false {
-        didSet {
-            if oldValue != isSwitchingApps { visibilityGeneration &+= 1 }
-            if isSwitchingApps {
+    var isSwitchingApps: Bool {
+        get { activityState.isSwitchingApps }
+        set {
+            if newValue != activityState.isSwitchingApps {
+                visibilityGeneration &+= 1
+                // 入站动画结束后即使鼠标静止、窗口尺寸没变，也要让常驻插件恢复刷新。
+                activityState.isSwitchingApps = newValue
+            }
+            if newValue {
                 scrollExpandGesture.suppressUntilNextGesture()
                 expansionTiming?.cancel()
             }

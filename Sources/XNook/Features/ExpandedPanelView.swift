@@ -55,6 +55,9 @@ struct ExpandedPanelView: View {
     var transitionManualHeight: CGFloat? = nil
     var onMediaWindowSizeChanged: () -> Void = {}
     var onQuickCapture: (() -> Void)? = nil
+    var plugins: PanelPluginStore? = nil
+    var refreshPlugins = false
+    var onOpenPlugins: () -> Void = {}
     @State private var showsFallbackInbox = false
     @State private var layoutEditor = PanelLayoutEditingSession()
     @State private var layoutSelection: PanelModuleID = .media
@@ -87,6 +90,7 @@ struct ExpandedPanelView: View {
     private func layoutSignature(for widget: Widget?) -> String {
         layoutStore == nil ? "" : PanelGridGeometry.measurementSignature(
             for: dashboardConfiguration, fitsContent: usesDefaultContentFit(isOverview: widget == nil))
+            + (widget == nil && !layoutEditor.isEditing ? plugins?.library.overviewSignature ?? "" : "")
     }
 
     @AppStorage("panelAutoSize") private var panelAutoSize = SettingsDefaults.bool(for: "panelAutoSize")
@@ -219,7 +223,7 @@ struct ExpandedPanelView: View {
         .popover(isPresented: $showsLayoutLibrary) {
             if let layoutProfiles {
                 PanelLayoutLibraryView(store: layoutProfiles, currentLayout: layoutEditor.draft,
-                    isEditing: true, hasUnsavedChanges: layoutEditor.hasChanges,
+                    isEditing: true, hasUnsavedChanges: layoutEditor.hasChanges, plugins: plugins,
                     onApply: { configuration in
                         try configuration.validate()
                         layoutEditor.draft = configuration
@@ -499,12 +503,19 @@ struct ExpandedPanelView: View {
                         Button(L10n.localized(zh: "恢复默认布局…", en: "Restore Default Layout…")) { confirmsLayoutRecovery = true }
                     }
                 }
-                PanelDashboardGrid(
-                    configuration: Binding(get: { dashboardConfiguration }, set: { if layoutEditor.isEditing { layoutEditor.draft = $0 } }),
-                    selection: $layoutSelection, width: max(1, pageWidth - ExpandedPanelLayout.outerPadding * 2),
-                    isEditing: layoutEditor.isEditing, summary: moduleSummary, moduleFill: moduleFill,
-                    fitsContent: usesDefaultContentFit(isOverview: true)
-                ) { item, size in moduleView(item.id, size: size) }
+                let items = layoutEditor.isEditing ? [] : plugins?.library.overview ?? []
+                if !items.isEmpty {
+                    PanelPluginStrip(items: items, width: max(1, pageWidth - 2 * ExpandedPanelLayout.outerPadding),
+                                     active: refreshPlugins && selectedWidget == nil && !transitioning, open: onOpenPlugins)
+                }
+                if items.isEmpty || !visibleModuleIDs.isEmpty {
+                    PanelDashboardGrid(
+                        configuration: Binding(get: { dashboardConfiguration }, set: { if layoutEditor.isEditing { layoutEditor.draft = $0 } }),
+                        selection: $layoutSelection, width: max(1, pageWidth - ExpandedPanelLayout.outerPadding * 2),
+                        isEditing: layoutEditor.isEditing, summary: moduleSummary, moduleFill: moduleFill,
+                        fitsContent: usesDefaultContentFit(isOverview: true)
+                    ) { item, size in moduleView(item.id, size: size) }
+                }
                 if showTaskInboxShortcut, let pendingTasks, !layoutEditor.isEditing,
                    !visibleModuleIDs.contains(.currentTask), !visibleModuleIDs.contains(.recentTasks) {
                     Button { showsFallbackInbox = true } label: {
@@ -598,7 +609,8 @@ struct ExpandedPanelView: View {
         .onPreferenceChange(PanelContentHeightKey.self) { measurement in
             if let measurement {
                 if widget == nil || isDetail { pageMeasurements[isDetail] = measurement }
-                if active { onMeasurement(measurement) }
+                // 退出中的详情页仍可能上报最后一帧。读取此刻的绑定，不能覆盖新概览的测量。
+                if widget == selectedWidget { onMeasurement(measurement) }
             }
         }
         .onPreferenceChange(MediaArtworkFrameKey.self) { frame in

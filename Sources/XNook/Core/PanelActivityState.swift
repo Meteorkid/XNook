@@ -6,8 +6,10 @@ import Observation
 final class PanelActivityState {
     private(set) var isWindowVisible = false
     private(set) var isSystemAwake = true
+    var isSwitchingApps = false
 
     var isActive: Bool { isWindowVisible && isSystemAwake }
+    var canRefreshPlugins: Bool { isActive && !isSwitchingApps }
 
     func setWindowVisible(_ isVisible: Bool) {
         isWindowVisible = isVisible

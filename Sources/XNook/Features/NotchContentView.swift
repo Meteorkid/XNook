@@ -35,6 +35,8 @@ struct NotchContentView: View {
     @StateObject private var cardMorph = PanelCardMorphStore()
     @State private var selectedWidget: WidgetType?
     @State private var panelLayoutStore = PanelLayoutStore()
+    @State private var pluginStore: PanelPluginStore
+    @State private var showsPluginCenter = false
     @State private var isEditingPanelLayout = false
     @State private var editingViewportHeight: CGFloat?
     @State private var layoutEditRequest = 0
@@ -45,6 +47,7 @@ struct NotchContentView: View {
         Self.normalPanelMeasurementSignature(layoutStore: panelLayoutStore,
             automaticallyFit: PanelHeightMode.fitsDefaultContent(storedValue: panelHeightMode,
                 legacyAutomaticallyFit: panelAutoSize), selectedWidget: selectedWidget)
+            + (selectedWidget == nil ? pluginStore.library.overviewSignature : "")
     }
     @State private var expandedMeasurement: ExpandedPanelMeasurement?
     @State private var expandedResizeScheduled = false
@@ -150,8 +153,9 @@ struct NotchContentView: View {
          notesManager: NotesManager? = nil, trayManager: TrayManager? = nil,
          focusSessionManager: FocusSessionManager? = nil, enabledWidgets: [WidgetType]? = nil,
          expandedContentOnly: Bool = false, activityCoordinator: PanelActivityCoordinator? = nil,
-         taskInbox: PendingTaskCoordinator? = nil) {
+         taskInbox: PendingTaskCoordinator? = nil, pluginStore: PanelPluginStore? = nil) {
         self.onSizeChange = onSizeChange
+        _pluginStore = State(initialValue: pluginStore ?? PanelPluginStore())
         self.expandedContentOnly = expandedContentOnly
         enabledWidgetsOverride = enabledWidgets
         let notes = notesManager ?? NotesManager()
@@ -223,12 +227,15 @@ struct NotchContentView: View {
 
     /// 需要「带歌词」那套更宽的收起尺寸：歌词或实时字幕任一在用。
     private var needsWideTicker: Bool {
-        (showLyrics && showTicker) || captionLineActive
+        (showLyrics && tickerContent == .media) || captionLineActive
     }
 
     /// 收起高度：开启歌词或实时字幕时使用带歌词的高度，否则使用默认高度
     private var collapsedShapeHeight: CGFloat {
-        needsWideTicker
+        if tickerContent.isPlugin {
+            return max(IslandSizeCalculator.defaultCollapsedShapeHeight, IslandSizeCalculator.collapsedShapeHeight)
+        }
+        return needsWideTicker
             ? IslandSizeCalculator.collapsedShapeHeightWithLyrics
             : IslandSizeCalculator.collapsedShapeHeight
     }
@@ -236,12 +243,18 @@ struct NotchContentView: View {
     /// Ticker 行高度
     private let tickerLineHeight: CGFloat = 18
 
-    /// 是否显示 Ticker（播放中 + 曲目信息或歌词任一开启，或实时字幕正在出字 + 收起状态）
-    private var showTicker: Bool {
-        guard !isExpanded else { return false }
-        if captionLineActive { return true }
-        return (mediaManager.isPlaying || mediaManager.isWaitingForPreferredSource)
-            && (showTickerLine || showLyrics)
+    private var tickerContent: IslandTickerContent {
+        let media = captionLineActive || ((mediaManager.isPlaying || mediaManager.isWaitingForPreferredSource)
+            && (showTickerLine || showLyrics))
+        return .resolve(expanded: isExpanded, mediaTicker: media,
+                        activityVisible: activityCoordinator.current != nil, pinned: pluginStore.library.pinned)
+    }
+
+    private var showTicker: Bool { tickerContent != .none }
+
+    private var pluginRefreshEnabled: Bool {
+        isWindowVisible && handoffContentVisible && !expandPending && !collapseAnimating
+            && notchWindow?.activityState.canRefreshPlugins == true
     }
 
     /// Ticker 是否仍在“活”的状态：暂停后的残留字幕可以静态留在原地，
@@ -303,9 +316,15 @@ struct NotchContentView: View {
     private var initialOverviewHeight: CGFloat? {
         guard selectedWidget == nil, panelLayoutStore.loadError == nil else { return nil }
         let automaticallyFit = PanelHeightMode.fitsDefaultContent(storedValue: panelHeightMode, legacyAutomaticallyFit: panelAutoSize)
-        return ExpandedPanelLayout.initialOverviewHeight(configuration: panelLayoutStore.configuration,
-                                                         width: effectivePanelWidth,
-                                                         fitsContent: panelLayoutStore.shouldFitDefaultContent(automaticallyFit: automaticallyFit))
+        let base = ExpandedPanelLayout.initialOverviewHeight(configuration: panelLayoutStore.configuration,
+            width: effectivePanelWidth, fitsContent: panelLayoutStore.shouldFitDefaultContent(automaticallyFit: automaticallyFit))
+        let count = pluginStore.library.overview.count
+        guard count > 0 else { return base }
+        let strip = PanelPluginStrip.height(count: count, width: effectivePanelWidth - 2 * ExpandedPanelLayout.outerPadding)
+        if panelLayoutStore.configuration.visibleItems.isEmpty {
+            return ExpandedPanelLayout.headerHeight + 2 * ExpandedPanelLayout.outerPadding + strip
+        }
+        return base + strip + ExpandedPanelLayout.columnSpacing
     }
 
     private var expandedHeight: CGFloat {
@@ -338,7 +357,11 @@ struct NotchContentView: View {
     }
 
     private var pillWidth: CGFloat {
-        needsWideTicker
+        if tickerContent.isPlugin {
+            // 仅在常驻摘要可见时保留 112 pt 文字和两侧各 12 pt 边距，不改写个人尺寸。
+            return max(136, IslandSizeCalculator.collapsedPillWidth)
+        }
+        return needsWideTicker
             ? IslandSizeCalculator.collapsedPillWidthWithLyrics
             : IslandSizeCalculator.pillWidth(
                 islandObscuredByNotch: islandObscuredByNotch,
@@ -480,7 +503,17 @@ struct NotchContentView: View {
                 .frame(width: shapeWidth, height: collapsedShapeHeight)
 
                 // Ticker 行
-                if showTicker {
+                if case .plugin(let configuration) = tickerContent {
+                    Button(action: openPluginCenter) {
+                        PinnedPluginLine(configuration: configuration, active: pluginRefreshEnabled)
+                            .frame(width: max(1, shapeWidth - 24), height: tickerLineHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(L10n.localized(zh: "打开插件集市", en: "Open Plug-ins"))
+                    .expandedPanelDebugFrame(id: "pluginLineButton")
+                    .offset(y: collapsedShapeHeight + 2)
+                } else if showTicker {
                     MarqueeText(
                         text: tickerText,
                         font: .system(size: 10, weight: .medium),
@@ -499,7 +532,8 @@ struct NotchContentView: View {
                     .animation(shouldReduceMotion ? nil : Self.tickerTextTransition, value: tickerText)
                 }
             }
-            .frame(width: shapeWidth, height: collapsedTotalHeight)
+            .frame(width: shapeWidth, height: collapsedTotalHeight, alignment: tickerContent.isPlugin ? .top : .center)
+            .expandedPanelDebugFrame(id: "collapsedPillBounds")
             .opacity(showContent || !handoffContentVisible ? 0 : 1)
             .allowsHitTesting(!showContent)
             .zIndex(0)
@@ -509,8 +543,10 @@ struct NotchContentView: View {
         .contextMenu {
             if taskInbox != nil {
                 Button(L10n.quickCapture, action: openQuickCapture)
-                    .disabled(isEditingPanelLayout || isTaskLinksPresented || isChoosingAction)
+                    .disabled(!canOpenQuickAction)
             }
+            Button(L10n.pluginMarket, action: openPluginCenter)
+                .disabled(!canOpenQuickAction)
             Button(L10n.preferences) {
                 openSettingsWindow()
             }
@@ -522,10 +558,17 @@ struct NotchContentView: View {
         .preferredColorScheme(colorScheme)
     }
 
-    private var isChoosingAction: Bool { focusResources.fileDrop != nil || quickCapture.isPresented }
+    private var isChoosingAction: Bool { focusResources.fileDrop != nil || quickCapture.isPresented || showsPluginCenter }
+    private var canOpenQuickAction: Bool { !isChoosingAction && !isEditingPanelLayout && !isTaskLinksPresented }
+
+    private func openPluginCenter() {
+        guard canOpenQuickAction else { return }
+        if !isExpanded { expand(to: .expanded, from: .pointer) }
+        showsPluginCenter = true
+    }
 
     private func openQuickCapture() {
-        guard taskInbox != nil, !isChoosingAction, !isEditingPanelLayout, !isTaskLinksPresented else { return }
+        guard taskInbox != nil, canOpenQuickAction else { return }
         if !isExpanded { expand(to: .expanded, from: .pointer) }
         quickCapture.isPresented = true
     }
@@ -533,6 +576,7 @@ struct NotchContentView: View {
     private func dismissQuickAction() {
         focusResources.cancelFileDrop()
         quickCapture.isPresented = false
+        showsPluginCenter = false
     }
 
     private var islandWithQuickActions: some View {
@@ -545,6 +589,8 @@ struct NotchContentView: View {
                     FileDropChoiceView(resources: focusResources)
                 } else if quickCapture.isPresented, let taskInbox {
                     QuickCaptureView(capture: quickCapture, inbox: taskInbox, resources: focusResources)
+                } else if showsPluginCenter {
+                    StandalonePluginCenter(store: pluginStore) { showsPluginCenter = false }
                 }
             }
             .onChange(of: isChoosingAction) { _, presented in
@@ -614,7 +660,7 @@ struct NotchContentView: View {
         .onChange(of: expandedInactivityAutoHideDelay) { _, _ in
             scheduleExpandedAutoHide()
         }
-        .onChange(of: showTicker) { _, newValue in
+        .onChange(of: tickerContent) { _, newValue in
             guard !isExpanded, !collapseAnimating else { return }
             // 入站准备已经按当前播放状态同步尺寸，不能再排入旧 ticker 收缩任务。
             guard notchWindow?.handoffState.pendingPreparation == nil else { return }
@@ -623,7 +669,7 @@ struct NotchContentView: View {
                 return
             }
             let generation = collapseGeneration
-            if newValue {
+            if newValue != .none {
                 // Ticker 出现：先调大窗口，再让 SwiftUI 动画渲染
                 resizeCollapsedWindow()
             } else {
@@ -756,6 +802,7 @@ struct NotchContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if let notchWindow { AppDelegate.shared?.updateWindowAppearance(notchWindow) }
             panelLayoutStore.reload()
+            pluginStore.reload()
             activityCoordinator.refreshPresentation()
             deadlineMonitor?.refresh()
             // UserDefaults 变更时更新窗口大小
@@ -1606,7 +1653,10 @@ struct NotchContentView: View {
             transitionAvailableHeight: availablePanelSize.height,
             transitionManualHeight: panelBaseHeight,
             onMediaWindowSizeChanged: { scheduleExpandedWindowResize() },
-            onQuickCapture: taskInbox == nil ? nil : openQuickCapture
+            onQuickCapture: taskInbox == nil ? nil : openQuickCapture,
+            plugins: pluginStore,
+            refreshPlugins: pluginRefreshEnabled && isExpanded && showContent,
+            onOpenPlugins: openPluginCenter
         )
         .environment(\.mediaSeekInteractionEnabled,
             expandedContentOnly || (isExpanded && showContent && isWindowVisible && !isEditingPanelLayout))
@@ -1617,6 +1667,7 @@ struct NotchContentView: View {
     private func handleAppearance() {
         AppDelegate.shared?.notesManagerForTermination = notesManager
         panelLayoutStore.reload()
+        pluginStore.reload()
         // 上次退出时若开着字幕，这次启动直接恢复；TCC 已授权时不会弹窗。
         if showLiveCaptions {
             captionManager.startIfNeeded()

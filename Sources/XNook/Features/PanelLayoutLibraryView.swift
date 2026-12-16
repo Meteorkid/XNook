@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 final class PanelLayoutLibrarySession: Identifiable {
     let id = UUID()
     let baseSignature: String
-    enum Section: Hashable { case library, gallery }
+    enum Section: Hashable { case library, gallery, plugins }
     enum Detail {
         case preview(PanelLayoutPackage, fromFile: Bool)
         case share(PanelLayoutPackage)
@@ -197,10 +197,12 @@ struct PanelLayoutLibraryView: View {
     let onApply: (PanelLayoutConfiguration) throws -> Void
     let onClose: () -> Void
     @State private var session: PanelLayoutLibrarySession
+    private let plugins: PanelPluginStore?
     @State private var showsImporter = false
 
     init(store: PanelLayoutProfileStore, currentLayout: PanelLayoutConfiguration,
          isEditing: Bool = false, hasUnsavedChanges: Bool = false, session: PanelLayoutLibrarySession? = nil,
+         plugins: PanelPluginStore? = nil,
          onApply: @escaping (PanelLayoutConfiguration) throws -> Void, onClose: @escaping () -> Void) {
         self.store = store
         self.currentLayout = currentLayout
@@ -209,9 +211,18 @@ struct PanelLayoutLibraryView: View {
         self.onApply = onApply
         self.onClose = onClose
         _session = State(initialValue: session ?? PanelLayoutLibrarySession(currentLayout: currentLayout, store: store))
+        self.plugins = plugins
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if session.section == .plugins, let plugins {
+            PanelPluginCenter(store: plugins) { header }
+        } else {
+            layouts
+        }
+    }
+
+    private var layouts: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -288,8 +299,11 @@ struct PanelLayoutLibraryView: View {
                 Picker(L10n.localized(zh: "布局方案", en: "Layouts"), selection: $session.section) {
                     Text(L10n.localized(zh: "方案库", en: "Library")).tag(PanelLayoutLibrarySession.Section.library)
                     Text(L10n.localized(zh: "布局集市", en: "Gallery")).tag(PanelLayoutLibrarySession.Section.gallery)
+                    if plugins != nil {
+                        Text(L10n.pluginMarket).tag(PanelLayoutLibrarySession.Section.plugins)
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 184)
+                .pickerStyle(.segmented).labelsHidden().frame(width: 230, alignment: .leading)
                 .disabled(session.renamingID != nil)
                 .onChange(of: session.section) { _, _ in
                     session.statusMessage = nil
@@ -298,7 +312,7 @@ struct PanelLayoutLibraryView: View {
                 Spacer(minLength: 0)
                 if session.isImporting {
                     ProgressView().controlSize(.small)
-                } else {
+                } else if session.section != .plugins {
                     Button {
                         session.errorMessage = nil
                         session.statusMessage = nil
@@ -313,7 +327,9 @@ struct PanelLayoutLibraryView: View {
             }
             Button(action: onClose) { Image(systemName: "xmark").frame(width: 24, height: 24) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L10n.localized(zh: "关闭布局方案", en: "Close Layout Library"))
+                .accessibilityLabel(session.section == .plugins
+                    ? L10n.localized(zh: "关闭插件集市", en: "Close Plug-ins")
+                    : L10n.localized(zh: "关闭布局方案", en: "Close Layout Library"))
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .expandedPanelDebugFrame(id: "panelLayoutLibraryHeader")

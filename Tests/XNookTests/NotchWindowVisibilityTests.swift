@@ -1,9 +1,33 @@
 import AppKit
+import Observation
 import XCTest
 @testable import XNook
 
 @MainActor
 final class NotchWindowVisibilityTests: XCTestCase {
+    func testPluginClockObservesHandoffCompletionEvenWithStationaryPointer() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let window = fixture.window
+        window.showWindow()
+        XCTAssertTrue(window.activityState.canRefreshPlugins)
+        window.isSwitchingApps = true
+        XCTAssertFalse(window.activityState.canRefreshPlugins)
+        XCTAssertTrue(window.activityState.isActive)
+        let ended = expectation(description: "交接结束通知常驻时钟")
+        withObservationTracking {
+            _ = window.activityState.canRefreshPlugins
+        } onChange: { ended.fulfill() }
+        window.isSwitchingApps = false
+        await fulfillment(of: [ended], timeout: 1)
+        XCTAssertTrue(window.activityState.canRefreshPlugins)
+        window.activityState.setSystemAwake(false)
+        XCTAssertFalse(window.activityState.canRefreshPlugins)
+        window.hideWindowForIslandSwitch(animated: false)
+        window.activityState.setSystemAwake(true)
+        XCTAssertFalse(window.activityState.canRefreshPlugins)
+    }
+
     func testCloseDiscardsPendingFullscreenRestore() async throws {
         let started = expectation(description: "等待全屏回读")
         let probe = FullscreenProbe(started: [started])

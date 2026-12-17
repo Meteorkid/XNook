@@ -6,7 +6,12 @@ export interface CalendarResult { events: CalendarEvent[]; warnings: string[] }
 export interface CalendarBatchResult extends CalendarResult { errors: string[] }
 export const calendarLimits = { sources: 100, fileBytes: 5 * 1024 * 1024, inputBytes: 10 * 1024 * 1024,
   components: 10000, properties: 40000, dateValues: 4000, iterations: 25000, events: 5000,
-  outputBytes: 8 * 1024 * 1024, processingMs: 500 } as const;
+  outputBytes: 8 * 1024 * 1024,
+  // 墙钟预算只是兜底，真正的资源上限是上面的计数/体积限制。500ms 太紧：
+  // Windows 上首次 Intl 时区数据加载（registerIanaZone）冷启动就能吃掉
+  // 700ms+，一个单事件日历也会误报超时（CI 时红时绿）。放宽到 2s 仍能
+  // 拦住病态输入，又不误伤慢机器上的正常导入。
+  processingMs: 2000 } as const;
 export interface CalendarBudget { inputBytes: number; components: number; properties: number; dateValues: number;
   iterations: number; events: number; outputBytes: number; deadline: number }
 export const createCalendarBudget = (): CalendarBudget => ({ inputBytes: 0, components: 0, properties: 0, dateValues: 0,

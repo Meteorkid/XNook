@@ -145,7 +145,7 @@ public final class SoftwareLicenseSession {
         guard let token = record.deviceToken else { throw SoftwareLicenseError.expired }
         try beginRequest()
         defer { isBusy = false }
-        do { try accept(await api.refresh(productId: productId, deviceId: deviceId, deviceToken: token)) }
+        do { try accept(await api.refresh(productId: productId, deviceId: deviceId, deviceName: deviceName, deviceToken: token)) }
         catch {
             handleCredentialFailure(error)
             throw error
@@ -157,7 +157,7 @@ public final class SoftwareLicenseSession {
         try beginRequest()
         defer { isBusy = false }
         do {
-            try await api.deactivate(productId: productId, deviceId: deviceId, deviceToken: token)
+            try await api.deactivate(productId: productId, deviceId: deviceId, deviceName: deviceName, deviceToken: token)
             record.lease = nil
             record.deviceToken = nil
             record.serverBlocked = true

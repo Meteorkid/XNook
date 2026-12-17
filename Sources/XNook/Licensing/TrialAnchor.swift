@@ -13,7 +13,7 @@ struct AnchorRecord: Codable, Equatable {
 /// ## 为什么不用单一存储点
 ///
 /// 如果只把首次启动时间写进 `UserDefaults`，一条
-/// `defaults delete com.meteorkid.xnook` 就能重置 14 天试用。
+/// `defaults delete com.meteorkid.xnook` 就能重置 7 天试用。
 /// 因此这里采用**双位置冗余 + 单调时间校验**：
 ///
 /// 1. 位置一：`UserDefaults`（用户最先想到去清理的地方）
@@ -38,7 +38,7 @@ struct AnchorRecord: Codable, Equatable {
 enum TrialAnchor {
 
     /// 试用期长度
-    static let trialDays = 14
+    static let trialDays = 7
 
     private static let defaultsKey = "xnook.trial.anchor"
 

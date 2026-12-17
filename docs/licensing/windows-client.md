@@ -4,8 +4,8 @@ Windows 端在 0.5.1 对齐 macOS `MeteorLicenseCore` 的服务器租约模型�
 
 ## 授权模型
 
-- 网站统一提供 XNook / XIsland 的月度、年度、永久授权；每份付费授权最多绑定 3 台设备，由服务器原子分配名额。
-- 首次试用和激活需要联网；服务器首次登记设备时计算完整 14 × 24 小时试用期，刷新不重置。
+- XNook 官方构建 ¥9.9 买断（永久授权）；每份付费授权最多绑定 3 台设备，由服务器原子分配名额，可在软件内解绑换机。到期后锁定功能但保留本地数据与激活入口。
+- 首次试用和激活需要联网；服务器首次登记设备时计算完整 7 × 24 小时试用期，刷新不重置；客户端拒绝试用使用权超过签发时刻 7 天的租约。
 - 永久授权仍需至少每 7 天联网核验一次；月/年授权同时受使用权截止时间限制。
 - 租约最长 7 天，客户端离线时只能依靠已有、签名有效且未到期的租约。
 - 授权状态由本机 Ed25519 公钥验签决定；客户端不信任 `session.json` 中的明文，也不能通过改本地文件延长授权。
@@ -18,8 +18,8 @@ Windows 端在 0.5.1 对齐 macOS `MeteorLicenseCore` 的服务器租约模型�
 | --- | --- |
 | `trial` | `productId`, `deviceId`, `deviceName` |
 | `activate` | 上述字段和 `code` |
-| `refresh` | `productId`, `deviceId`, `deviceToken` |
-| `deactivate` | `productId`, `deviceId`, `deviceToken` |
+| `refresh` | `productId`, `deviceId`, `deviceName`, `deviceToken` |
+| `deactivate` | `productId`, `deviceId`, `deviceName`, `deviceToken` |
 
 `trial`、`activate`、`refresh` 成功返回 `{ "lease": "...", "deviceToken": "..." }`；`deactivate` 只要求 2xx，响应体可以为空。刷新返回 401、403、404、410 时立即保存阻止访问状态；网络错误和 5xx 不延长租约，只允许已有有效租约继续使用。
 
@@ -74,5 +74,5 @@ $env:SOFTWARE_LICENSE_PUBLIC_KEY = '<Base64 32-byte Ed25519 public key>'
 
 ## 验证
 
-- `cargo test license::`：MSL1 签名/产品/设备隔离、篡改、7 天/14 天边界、试用天数、过期/撤销状态映射、存储读失败重载与写失败禁止回退、未配置公钥。
+- `cargo test license::`：MSL1 签名/产品/设备隔离、篡改、7 天离线/7 天试用边界、试用天数、过期/撤销状态映射、存储读失败重载与写失败禁止回退、未配置公钥。
 - 前端 171 项测试覆盖授权卡与画布主面板；原生 116 项测试覆盖现有服务回归。

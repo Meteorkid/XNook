@@ -4,9 +4,9 @@
 
 ## 使用与构建
 
-网站统一提供 XNook、XIsland 的月度、年度、永久授权。每份付费授权最多绑定三台设备，由网站原子分配设备名额；客户端不自行决定名额。首次试用和激活需要联网。服务器首次登记设备时计算完整 14 × 24 小时试用期，刷新不重置试用。
+XNook 官方构建 ¥9.9 买断（永久授权）。每份付费授权最多绑定三台设备，由网站原子分配设备名额；客户端不自行决定名额，可在软件内解绑换机。首次试用和激活需要联网。服务器首次登记设备时计算完整 7 × 24 小时试用期，刷新不重置试用；客户端拒绝试用使用权超过签发时刻 7 天的租约。到期后锁定功能但保留本地数据与激活入口（macOS 可导出本地数据）。
 
-`swift build` 可验证源码。正式 app 通过 `build-app.sh` 构建时，从环境变量 `SOFTWARE_LICENSE_PUBLIC_KEY` 读取原始 32 字节 Ed25519 公钥的 Base64，将其写入 bundle 的 `SoftwareLicensePublicKey`。公钥不是私钥。私钥只由网站服务持有，不能进入客户端、仓库、构建日志或下载包。构建脚本将 `SoftwareLicenseAPIBaseURL` 设置为 `https://www.imagentx.top`。未配置公钥的开发包显示配置提示并关闭完整功能；缺公钥不能生成售卖 DMG。
+`swift build` 可验证源码。正式 app 通过 `build-app.sh` 构建时，从环境变量 `SOFTWARE_LICENSE_PUBLIC_KEY` 读取原始 32 字节 Ed25519 公钥的 Base64，将其写入 bundle 的 `SoftwareLicensePublicKey`。公钥不是私钥。私钥只由网站服务持有，不能进入客户端、仓库、构建日志或下载包。构建脚本将 `SoftwareLicenseAPIBaseURL` 写入 bundle，默认 `https://www.imagentx.top`，可用环境变量 `SOFTWARE_LICENSE_API_BASE_URL` 覆盖（只允许无凭据 HTTPS）。客户端不硬编码任何密钥；公钥不是密钥。未配置公钥的开发包显示配置提示并关闭完整功能；缺公钥不能生成售卖 DMG。
 
 已使用网站测试 fixture 的公钥生成任务独占 App/DMG，并验证 ad-hoc 签名、Info.plist、共享核心符号与 DMG 校验和；路径、SHA-256 和验证记录见 `validation-2026-10-26.json`。测试包文件名包含 `TEST-KEY-DO-NOT-PUBLISH`。本次未生成生产密钥，未安装、发布或公证。源码与测试包验证不等于线上订单、真实设备与正式签名包验收。
 
@@ -18,8 +18,8 @@
 | --- | --- |
 | `trial` | `productId`, `deviceId`, `deviceName` |
 | `activate` | 上述字段和 `code` |
-| `refresh` | `productId`, `deviceId`, `deviceToken` |
-| `deactivate` | `productId`, `deviceId`, `deviceToken` |
+| `refresh` | `productId`, `deviceId`, `deviceName`, `deviceToken` |
+| `deactivate` | `productId`, `deviceId`, `deviceName`, `deviceToken` |
 
 XNook 固定 `productId = "xnook"`。设备身份使用 `IOPlatformUUID` 的 SHA-256 十六进制哈希，原始硬件 UUID 不离开机器；硬件信息不可得时生成随机值并保存到设备专用钥匙串条目，不能每次启动重新生成。测试注入模拟硬件值与内存存储，不操作用户钥匙串。
 
@@ -41,7 +41,7 @@ XNook 固定 `productId = "xnook"`。设备身份使用 `IOPlatformUUID` 的 SHA
 
 ## 验证与验收
 
-- `swift test --filter SoftwareLicenseTests`：签名/产品/设备隔离、请求字段、离线期限、14 天边界、回拨、撤销、解绑和安全存储失败。
+- `swift test --filter SoftwareLicenseTests`：签名/产品/设备隔离、请求字段、离线期限、7 天试用边界、回拨、撤销、解绑和安全存储失败。
 - `swift test --filter 'LicenseManagerTests|GlobalPanelShortcutTests'`：无需重启的截止定时器锁定、媒体停止、热键挂起及恢复。
 - 跨语言：`METEOR_LICENSE_FIXTURE_PATH=/absolute/path/fixture.json swift test --filter SoftwareLicenseTests.testExternalServerFixture`。fixture 只含公钥、服务端签名租约、产品、设备以及测试时刻，不包含私钥。
 - 发布前需要实际支付回调/订单交付、第四设备拒绝、管理员解绑后换机、续费、撤销、断网 7 天边界、休眠跨期以及正式签名包的 Keychain 持久化验收。

@@ -68,7 +68,7 @@ Windows 0.5.1 安装包目前使用本地自签名证书，不是正式商业代
 <summary>校验下载</summary>
 
 ```text
-5b4c3cd260783e5af41d79fe804a64f14b9c314ed5b194471cf20dd374460cb3  XNook-1.6.4.dmg
+365b391a57e4117b58810266450e4e3a2943d51083accd91c7e34a62b1f59353  XNook-1.6.4.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 

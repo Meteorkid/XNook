@@ -84,7 +84,12 @@ else:
     print("WARNING: building WITHOUT a license public key (XNOOK_ALLOW_UNLICENSED=1)")
 with open(sys.argv[1], "rb") as stream:
     info = plistlib.load(stream)
-info["SoftwareLicenseAPIBaseURL"] = "https://www.imagentx.top"
+api_base_url = os.environ.get("SOFTWARE_LICENSE_API_BASE_URL", "https://www.imagentx.top").strip().rstrip("/")
+from urllib.parse import urlparse
+parsed = urlparse(api_base_url)
+if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+    raise SystemExit("SOFTWARE_LICENSE_API_BASE_URL must be an HTTPS URL without credentials")
+info["SoftwareLicenseAPIBaseURL"] = api_base_url
 if public_key:
     info["SoftwareLicensePublicKey"] = public_key
 with open(sys.argv[1], "wb") as stream:

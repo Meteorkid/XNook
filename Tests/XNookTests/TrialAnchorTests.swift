@@ -181,11 +181,11 @@ final class TrialAnchorTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_000_000)
         let anchor = AnchorRecord(firstSeen: start, lastSeen: start)
 
-        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start), 14)
-        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(86_400)), 13)
-        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(13 * 86_400)), 1)
-        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(14 * 86_400)), 0)
-        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(15 * 86_400)), -1)
+        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start), 7)
+        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(86_400)), 6)
+        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(6 * 86_400)), 1)
+        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(7 * 86_400)), 0)
+        XCTAssertEqual(TrialAnchor.remainingDays(of: anchor, now: start.addingTimeInterval(8 * 86_400)), -1)
     }
 
     // MARK: - 存储状态报告

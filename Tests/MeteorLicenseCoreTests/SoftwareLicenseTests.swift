@@ -78,13 +78,14 @@ final class SoftwareLicenseTests: XCTestCase {
         let verifier = try SoftwareLicenseVerifier(publicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString())
         XCTAssertThrowsError(try verifier.verify(lease(issuedAt: now, expiresAt: now + 7 * 86_400 + 1), productId: product, deviceId: device))
         XCTAssertThrowsError(try verifier.verify(lease(kind: "monthly", issuedAt: now, expiresAt: now + 100, entitlement: now + 99), productId: product, deviceId: device))
-        XCTAssertThrowsError(try verifier.verify(lease(kind: "trial", issuedAt: now, entitlement: now + 14 * 86_400 + 1), productId: product, deviceId: device))
+        XCTAssertThrowsError(try verifier.verify(lease(kind: "trial", issuedAt: now, entitlement: now + 7 * 86_400 + 1), productId: product, deviceId: device))
+        XCTAssertNoThrow(try verifier.verify(lease(kind: "trial", issuedAt: now, entitlement: now + 7 * 86_400), productId: product, deviceId: device))
     }
 
     func testTrialRequestContractAndExactExpiry() async throws {
         let transport = StubLicenseTransport()
         let now = Date().timeIntervalSince1970
-        try prepare(transport, lease: lease(kind: "trial", issuedAt: now, expiresAt: now + 7 * 86_400, entitlement: now + 14 * 86_400))
+        try prepare(transport, lease: lease(kind: "trial", issuedAt: now, expiresAt: now + 7 * 86_400, entitlement: now + 7 * 86_400))
         let client = session(transport: transport)
         try await client.requestTrial()
         let request = try XCTUnwrap(transport.requests.first)
@@ -106,7 +107,7 @@ final class SoftwareLicenseTests: XCTestCase {
         let client = session(transport: transport)
         try await client.requestTrial()
         client.checkAccess(now: Date(timeIntervalSince1970: now + 1))
-        XCTAssertTrue(client.state.allowsAccess, "进入第14天一秒后仍应可用")
+        XCTAssertTrue(client.state.allowsAccess, "进入最后一天一秒后仍应可用")
         client.checkAccess(now: Date(timeIntervalSince1970: end - 0.01))
         XCTAssertTrue(client.state.allowsAccess)
         client.checkAccess(now: Date(timeIntervalSince1970: end))
@@ -155,8 +156,7 @@ final class SoftwareLicenseTests: XCTestCase {
         let last = try XCTUnwrap(transport.requests.last)
         XCTAssertEqual(last.url?.lastPathComponent, "deactivate")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(last.httpBody)) as? [String: String])
-        XCTAssertEqual(body["deviceToken"], "private-test-token")
-        XCTAssertEqual(body["productId"], product)
+        XCTAssertEqual(body, ["productId": product, "deviceId": device, "deviceName": "Test Mac", "deviceToken": "private-test-token"])
         XCTAssertFalse(client.state.allowsAccess)
         let count = transport.requests.count
         await client.start()
@@ -174,7 +174,7 @@ final class SoftwareLicenseTests: XCTestCase {
         let refresh = transport.requests[1]
         XCTAssertEqual(refresh.url?.lastPathComponent, "refresh")
         let refreshBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(refresh.httpBody)) as? [String: String])
-        XCTAssertEqual(refreshBody, ["productId": product, "deviceId": device, "deviceToken": "private-test-token"])
+        XCTAssertEqual(refreshBody, ["productId": product, "deviceId": device, "deviceName": "Test Mac", "deviceToken": "private-test-token"])
     }
 
     func testClockRollbackCannotRestoreExpiredAccess() async throws {
@@ -257,6 +257,13 @@ final class SoftwareLicenseTests: XCTestCase {
         let hardware = try LicenseDeviceIdentity.resolve(store: MemoryLicenseStore(), hardwareUUID: { "hardware-uuid" })
         XCTAssertEqual(hardware.count, 64)
         XCTAssertNotEqual(hardware, "hardware-uuid")
+    }
+
+    func testServerErrorsAreShownInChinese() {
+        XCTAssertTrue(SoftwareLicenseAPI.chineseMessage(code: "device_limit_exceeded", serverMessage: "Too many devices").contains("3 台"))
+        XCTAssertTrue(SoftwareLicenseAPI.chineseMessage(code: "invalid_code", serverMessage: "Bad code").contains("激活码无效"))
+        XCTAssertEqual(SoftwareLicenseAPI.chineseMessage(code: "unknown", serverMessage: "授权已撤销"), "授权已撤销")
+        XCTAssertTrue(SoftwareLicenseAPI.chineseMessage(code: "unknown", serverMessage: "Something broke").contains("请稍后重试"))
     }
 
     func testExternalServerFixture() throws {

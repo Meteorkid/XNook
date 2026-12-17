@@ -39,8 +39,8 @@ extension L10n {
 
     static var licenseHowToGetBody: String {
         localized(
-            zh: "购买或由管理员赠送后，在官网账户中查看激活码。首次试用和激活需要联网；每份付费授权最多绑定 3 台设备，离线有效期最长 7 天。旧版 XNK1 离线激活码请联系管理员迁移。",
-            en: "Find purchased or administrator-granted activation codes in your website account. Starting a trial and activating require a connection. Each paid license supports up to three devices and seven days offline. Contact the administrator to migrate an old XNK1 offline activation code."
+            zh: "官方构建 ¥9.9 买断。在软件内输入激活码即可激活；每份授权最多绑定 3 台设备，可解绑换机，离线有效期最长 7 天。试用 7 天，到期后本地数据保留、仍可导出并在此输入激活码。旧版 XNK1 离线激活码请联系管理员迁移。",
+            en: "The official build is a ¥9.9 one-time purchase. Enter the activation code in the app; each license supports up to three devices (deactivate to move), with up to seven days offline. The trial lasts seven days; after it ends local data is kept, can be exported, and the activation entry stays available. Contact the administrator to migrate an old XNK1 offline activation code."
         )
     }
 

@@ -136,7 +136,7 @@ Claude Code completion notices use a Unix socket on macOS and a `127.0.0.1` loop
 
 There is no telemetry. Notes, tasks, file references, calendar caches and settings stay on the device. Lyrics lookup sends only title, artist, album and duration to LRCLIB. Update checks contact GitHub Releases. Diagnostics are generated only when you ask to copy them and exclude note bodies and file contents.
 
-Both clients use the same server-backed license model: a new device can start a 14-day trial, a paid activation code binds up to 3 devices, the offline lease lasts up to 7 days and permanent licenses still refresh periodically. Windows 0.5.1 replaces the older offline `XNK1` code path with the macOS `MeteorLicenseCore` lease model; old codes are shown a migration message, not accepted offline.
+Both clients use the same server-backed license model: a new device can start a **7-day trial**, and the official build is a **¥9.9 one-time purchase** (permanent license). Enter the activation code inside the app; one code binds up to **3 devices** and can be deactivated to move to another device. The signed offline lease lasts up to 7 days, so an activated device keeps working offline within that window and refreshes when back online. When the trial or license expires the app locks its features but **keeps local data** and keeps the activation entry (and data export on macOS) available. Windows 0.5.1 replaces the older offline `XNK1` code path with the macOS `MeteorLicenseCore` lease model; old codes are shown a migration message, not accepted offline.
 
 ## Platform comparison
 
@@ -293,7 +293,9 @@ Platform and version are explicit in every current release title; historical mac
 
 ## License and feedback
 
-XNook is **source-available, non-commercial**. You may read the source, run the app for personal study, research or non-commercial testing, and report bugs. Redistribution, resale, bundling into another product or removing license checks is not permitted. See [LICENSE](LICENSE) for the full terms.
+XNook is **source-available, non-commercial** — this is not an open-source license. You may read the source and run it locally for personal study, research, security evaluation or non-commercial testing, and report bugs. Redistribution, resale, bundling into another product, commercial use, or bypassing/removing the trial and license checks is not permitted. See [LICENSE](LICENSE) for the full terms.
+
+What the ¥9.9 pays for is activation of the **official build** plus support; it does not grant source-code, redistribution or commercial-use rights, which require a separate license.
 
 Commercial use, custom development or integration requires a separate license: **meteor@stu.gpnu.edu.cn**.
 

@@ -19,7 +19,7 @@ const PRODUCT_ID: &str = "xnook";
 const MAX_LEASE_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_OFFLINE_SECONDS: f64 = 7.0 * 86_400.0;
-const TRIAL_SECONDS: f64 = 14.0 * 86_400.0;
+const TRIAL_SECONDS: f64 = 7.0 * 86_400.0;
 const CLOCK_TOLERANCE_SECONDS: f64 = 300.0;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -176,9 +176,9 @@ impl Api {
         if (300..400).contains(&status) { return Err(ApiError::Invalid("授权服务返回重定向，已拒绝".into())); }
         if !(200..300).contains(&status) {
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            let message = value.get("message").or_else(|| value.get("error")).and_then(|value| value.as_str())
-                .unwrap_or("授权服务暂时不可用，请稍后重试。");
-            return Err(ApiError::Status(status, message.chars().take(300).collect()));
+            let code = value.get("code").and_then(|value| value.as_str()).unwrap_or("request_failed");
+            let server_message = value.get("message").or_else(|| value.get("error")).and_then(|value| value.as_str());
+            return Err(ApiError::Status(status, chinese_message(code, server_message)));
         }
         Ok((status, bytes.to_vec()))
     }
@@ -323,7 +323,7 @@ impl Session {
         if self.record.server_blocked { self.check_access(); return Err(self.last_error.clone().unwrap_or_else(|| "授权已失效，请重新激活或联系管理员。".into())); }
         let token = self.record.device_token.clone().ok_or("没有可刷新的设备令牌")?;
         match self.api.post("refresh", serde_json::json!({
-            "productId": PRODUCT_ID, "deviceId": self.device_id, "deviceToken": token
+            "productId": PRODUCT_ID, "deviceId": self.device_id, "deviceName": self.device_name, "deviceToken": token
         })).await {
             Ok(response) => self.accept(response),
             Err(ApiError::Status(status, message)) => {
@@ -374,7 +374,7 @@ impl Session {
             State::Unconfigured => ("unconfigured".into(), "trial".into(), 0, String::new(), None, None, None, false,
                 "此版本尚未配置授权公钥，请联系开发者获取正式版本。".into()),
             State::NeedsConnection => ("needsConnection".into(), "trial".into(), 0, String::new(), None, None, None, false,
-                self.last_error.clone().unwrap_or_else(|| "请联网开始 14 天试用，或输入激活码。".into())),
+                self.last_error.clone().unwrap_or_else(|| "请联网开始 7 天试用，或输入激活码。".into())),
             State::Expired => ("expired".into(), "trial".into(), 0, String::new(), None, None, None, false,
                 "授权或离线使用期限已到，请联网验证或续费。".into()),
             State::Blocked(reason) => ("invalid".into(), "trial".into(), 0, String::new(), None, None, None, false, reason.clone()),
@@ -428,7 +428,7 @@ impl Session {
         if self.storage_failed { return Err(self.last_error.clone().unwrap_or_else(|| "授权状态不可读，已阻止覆盖".into())); }
         let token = self.record.device_token.clone().ok_or("当前设备没有可解绑的授权")?;
         match self.api.deactivate(serde_json::json!({
-            "productId": PRODUCT_ID, "deviceId": self.device_id, "deviceToken": token
+            "productId": PRODUCT_ID, "deviceId": self.device_id, "deviceName": self.device_name, "deviceToken": token
         })).await {
             Ok(_) => {
                 self.record.lease = None; self.record.device_token = None; self.record.server_blocked = true;
@@ -482,6 +482,31 @@ impl LicenseManager {
     }
 }
 
+/// 服务端 message 可能是英文；已知业务码统一映射为中文提示，
+/// 服务端已给出中文时保留原文，未知英文不直接抛给用户。
+fn chinese_message(code: &str, server_message: Option<&str>) -> String {
+    match code {
+        "invalid_code" | "code_not_found" | "license_not_found" => "激活码无效，请核对后重试。".into(),
+        "device_limit_exceeded" | "too_many_devices" | "device_limit" => {
+            "该激活码已绑定 3 台设备，请先在其他设备解绑后再试。".into()
+        }
+        "trial_used" | "invalid_trial" | "trial_expired" => {
+            "本机试用已结束，请输入激活码继续使用。".into()
+        }
+        "expired" | "license_expired" => "授权已到期，请输入新的激活码或续费。".into(),
+        "device_revoked" | "revoked" | "license_revoked" => {
+            "授权已撤销，请重新激活或联系管理员。".into()
+        }
+        "product_mismatch" => "该激活码不适用于 XNook，请核对产品后重试。".into(),
+        _ => match server_message {
+            Some(message) if message.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) => {
+                message.chars().take(300).collect()
+            }
+            _ => "授权服务暂时不可用，请稍后重试。".into(),
+        },
+    }
+}
+
 fn api_error(error: ApiError) -> String {
     match error {
         ApiError::Status(_, message) => message,
@@ -530,7 +555,7 @@ fn verify_lease(lease: &str, key: &VerifyingKey, device_id: &str) -> Result<Lice
         let end = payload.entitlement_expires_at.filter(|value| value.is_finite() && *value > payload.issued_at)
             .ok_or("授权凭证缺少使用权截止时间")?;
         if payload.expires_at > end { return Err("授权凭证超过使用权期限".into()); }
-        if payload.kind == "trial" && end - payload.issued_at > TRIAL_SECONDS { return Err("试用凭证超过 14 天".into()); }
+        if payload.kind == "trial" && end - payload.issued_at > TRIAL_SECONDS { return Err("试用凭证超过 7 天".into()); }
         if !["trial", "monthly", "annual"].contains(&payload.kind.as_str()) { return Err("授权类型无效".into()); }
     }
     Ok(payload)
@@ -677,7 +702,7 @@ mod tests {
         assert!(session.state.allows_access());
         let status = session.status();
         assert_eq!(status.state, "trial");
-        assert_eq!(status.days_left, 14);
+        assert_eq!(status.days_left, 7);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -741,5 +766,13 @@ mod tests {
         assert!(session.storage_failed);
         assert_eq!(session.status().state, "invalid");
         let _ = std::fs::remove_file(&root);
+    }
+
+    #[test]
+    fn server_errors_are_shown_in_chinese() {
+        assert!(chinese_message("device_limit_exceeded", Some("Too many devices")).contains("3 台"));
+        assert!(chinese_message("invalid_code", Some("Bad code")).contains("激活码无效"));
+        assert_eq!(chinese_message("unknown", Some("授权已撤销")), "授权已撤销");
+        assert!(chinese_message("unknown", Some("Something broke")).contains("请稍后重试"));
     }
 }

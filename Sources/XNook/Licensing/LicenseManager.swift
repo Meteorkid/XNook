@@ -54,7 +54,7 @@ final class LicenseManager {
         let needsLegacyMigration = (try? store.load() == nil) == true
         let deviceID = (try? LicenseDeviceIdentity.resolve(store: deviceStore)) ?? ""
         let origin = Bundle.main.object(forInfoDictionaryKey: "SoftwareLicenseAPIBaseURL") as? String
-        let api = SoftwareLicenseAPI(baseURL: URL(string: origin ?? "https://www.imagentx.top") ?? Self.purchaseURL)
+        let api = SoftwareLicenseAPI(baseURL: origin.flatMap { URL(string: $0) } ?? URL(string: "https://www.imagentx.top")!)
         self.init(session: SoftwareLicenseSession(
             productId: "xnook", deviceId: deviceID, deviceName: String((Host.current().localizedName ?? "Mac").prefix(100)),
             publicKeyBase64: Bundle.main.object(forInfoDictionaryKey: "SoftwareLicensePublicKey") as? String,
@@ -193,7 +193,7 @@ final class LicenseManager {
             case .trial: return L10n.localized(zh: "试用中", en: "Trial")
             }
         case .unconfigured: return L10n.localized(zh: "此版本尚未配置授权公钥", en: "This build has no license public key configured")
-        case .needsConnection: return L10n.localized(zh: "请联网开始 14 天试用，或输入激活码。", en: "Connect to start a 14-day trial, or enter an activation code.")
+        case .needsConnection: return L10n.localized(zh: "请联网开始 \(SoftwareLicenseLimits.trialDays) 天试用，或输入激活码。", en: "Connect to start a \(SoftwareLicenseLimits.trialDays)-day trial, or enter an activation code.")
         case .expired: return L10n.localized(zh: "当前设备授权已到期", en: "Device authorization has expired")
         case .blocked(let reason): return reason
         }

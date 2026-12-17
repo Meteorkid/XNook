@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.3"><img src="https://img.shields.io/badge/macOS-1.6.3%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.3 Latest"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.4"><img src="https://img.shields.io/badge/macOS-1.6.4%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.4 Latest"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20Pre--release-0ea5e9?logo=windows&logoColor=white" alt="Windows 0.5.1 Pre-release"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%201809%2B-4b5563" alt="Platform requirements">
   <img src="https://img.shields.io/badge/license-source--available%20%C2%B7%20non--commercial-7c3aed" alt="Source-available, non-commercial">
@@ -53,13 +53,13 @@ The project has two native clients rather than one port. macOS is built with Swi
 
 ## Downloads
 
-**macOS 1.6.3** adds [World Clock and Project Countdown](docs/native-plugins.md), [a layout gallery and file sharing](docs/layout-gallery.md), quick capture, and undo for removed tasks and tray items. Plug-ins stay off your panel until you choose where to show them. [Release notes](docs/releases/1.6.3.md) · [Checksum](docs/releases/SHA256SUMS-1.6.3.txt)
+**macOS 1.6.4** aligns trial and purchase terms with X Island: a new device starts a **7-day trial** (previously 14 days) and the official build is a **¥9.9 one-time purchase**. Features are unchanged from 1.6.3. [Release notes](docs/releases/1.6.4.md) · [Checksum](docs/releases/SHA256SUMS-1.6.4.txt)
 
 The macOS download is for Apple Silicon. It is locally self-signed and has not been notarized by Apple.
 
 | Platform | Version | Installer | Size | Status | Requirements |
 |---|---|---|---|---|---|
-| macOS | 1.6.3 | [XNook-1.6.3.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.3/XNook-1.6.3.dmg) | 6.9 MiB | Latest | macOS 14.0 or later |
+| macOS | 1.6.4 | [XNook-1.6.4.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.4/XNook-1.6.4.dmg) | 6.9 MiB | Latest | macOS 14.0 or later |
 | Windows | 0.5.1 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) | 4.2 MiB | Pre-release | Windows 10 1809+ x64, WebView2 |
 
 The Windows 0.5.1 installer is signed with a local self-signed certificate, not a commercial code-signing certificate. Windows SmartScreen may show an “Unknown publisher” warning. Verify the SHA-256 before running it.
@@ -68,7 +68,7 @@ The Windows 0.5.1 installer is signed with a local self-signed certificate, not 
 <summary>Verify downloads</summary>
 
 ```text
-cbdeac648e0a78d63a35ad3d23362c0b54140f8d378e6f9364f088708b8504ae  XNook-1.6.3.dmg
+5b4c3cd260783e5af41d79fe804a64f14b9c314ed5b194471cf20dd374460cb3  XNook-1.6.4.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
@@ -140,7 +140,7 @@ Both clients use the same server-backed license model: a new device can start a 
 
 ## Platform comparison
 
-| Capability | macOS 1.6.3 | Windows 0.5.1 |
+| Capability | macOS 1.6.4 | Windows 0.5.1 |
 |---|---|---|
 | Runtime | Swift, SwiftUI + AppKit, native `NSPanel` | Tauri 2, Rust, TypeScript + WebView2 |
 | Top-edge surface | Notch-aware panel, joins all Spaces/fullscreen | Transparent Win32 window, Acrylic or solid/light background |
@@ -159,7 +159,7 @@ Both clients use the same server-backed license model: a new device can start a 
 
 ### macOS
 
-1. Download `XNook-1.6.3.dmg` and open it.
+1. Download `XNook-1.6.4.dmg` and open it.
 2. Drag `X Nook.app` into `/Applications`.
 3. Launch it from Applications. Grant Calendar, Automation, Screen Recording or Speech Recognition only when the corresponding feature asks for them.
 4. If macOS blocks the first launch, open **System Settings → Privacy & Security** and use **Open Anyway** for `X Nook.app`.
@@ -265,7 +265,7 @@ Both clients keep platform-specific state. They do not share a database or silen
 
 ## Release naming
 
-- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.3**, tag `v1.6.3`.
+- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.4**, tag `v1.6.4`.
 - Windows: title `XNook Windows <version>`, tag `windows-v<version>` — currently **XNook Windows 0.5.1**, tag `windows-v0.5.1`.
 
 Platform and version are explicit in every current release title; historical macOS releases are normalized to the same `XNook macOS <version>` pattern. The tag scheme stays stable because download URLs and update checks point at it.

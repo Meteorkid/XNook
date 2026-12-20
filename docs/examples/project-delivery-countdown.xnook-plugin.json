@@ -1,0 +1,23 @@
+{
+  "format": "xnook.plugin",
+  "formatVersion": 1,
+  "id": "sample.project-delivery-countdown",
+  "name": "项目交付倒计时模板",
+  "nameEN": "Project Delivery Countdown",
+  "version": "1.0.0",
+  "author": "XNook Samples",
+  "summary": "以 7 天为默认期限的项目交付倒计时模板；安装后可改成自己的项目名和截止时间。",
+  "summaryEN": "A 7-day delivery countdown template. Rename the project and adjust the deadline after installing.",
+  "icon": "flag.checkered",
+  "kind": "countdown",
+  "category": "productivity",
+  "minimumHostVersion": "1.6.4",
+  "capabilities": [
+    "system-time"
+  ],
+  "license": "CC0 1.0",
+  "defaultConfiguration": {
+    "title": "项目交付",
+    "days": 7
+  }
+}

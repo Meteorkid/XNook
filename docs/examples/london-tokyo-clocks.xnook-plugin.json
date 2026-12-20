@@ -1,0 +1,24 @@
+{
+  "format": "xnook.plugin",
+  "formatVersion": 1,
+  "id": "sample.london-tokyo-clocks",
+  "name": "伦敦与东京协作时间",
+  "nameEN": "London–Tokyo Overlap",
+  "version": "1.0.0",
+  "author": "XNook Samples",
+  "summary": "同时查看伦敦与东京的当地时间、时差和跨日，方便安排协作时段。",
+  "summaryEN": "Compare local time, offset and day difference between London and Tokyo to plan overlapping hours.",
+  "icon": "clock",
+  "kind": "dualClock",
+  "category": "time",
+  "minimumHostVersion": "1.6.4",
+  "capabilities": [
+    "system-time",
+    "time-zones"
+  ],
+  "license": "CC0 1.0",
+  "defaultConfiguration": {
+    "first": "Europe/London",
+    "second": "Asia/Tokyo"
+  }
+}

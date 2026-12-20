@@ -503,9 +503,9 @@ struct NotchContentView: View {
                 .frame(width: shapeWidth, height: collapsedShapeHeight)
 
                 // Ticker 行
-                if case .plugin(let configuration) = tickerContent {
+                if case .plugin(let entry) = tickerContent {
                     Button(action: openPluginCenter) {
-                        PinnedPluginLine(configuration: configuration, active: pluginRefreshEnabled)
+                        PinnedPluginLine(entry: entry, active: pluginRefreshEnabled)
                             .frame(width: max(1, shapeWidth - 24), height: tickerLineHeight)
                             .contentShape(Rectangle())
                     }

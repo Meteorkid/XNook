@@ -34,7 +34,8 @@ let package = Package(
             path: "Sources/XNook",
             resources: [
                 .copy("Resources/MediaRemoteBridge/run.pl"),
-                .copy("Resources/LayoutGallery.json")
+                .copy("Resources/LayoutGallery.json"),
+                .copy("Resources/PluginGallery.json")
             ]
         ),
         // 发码工具：持有私钥，仅作者本人使用，不随 App 分发。

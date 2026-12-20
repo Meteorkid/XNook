@@ -24,10 +24,10 @@ final class PanelExpansionNativeTests: XCTestCase {
             fixture.defaults.set(false, forKey: "showLiveCaptions")
             fixture.defaults.set(false, forKey: "hoverToExpandPanel")
             let plugins = PanelPluginStore(defaults: fixture.defaults)
-            for id in PanelPluginID.allCases {
-                try plugins.perform(.save(.sample(id, now: .now)), expecting: plugins.library)
+            for kind in PanelPluginKind.allCases {
+                try plugins.perform(.save(.sample(kind, now: .now)), expecting: plugins.library)
             }
-            try plugins.perform(.pin(.dualClock, true), expecting: plugins.library)
+            try plugins.perform(.pin(.builtin(.dualClock), true), expecting: plugins.library)
             var frames: [String: CGRect] = [:]
             let content = NotchContentView(mediaManager: fixture.media, calendarManager: fixture.calendar,
                 notesManager: fixture.notes, trayManager: fixture.tray, focusSessionManager: fixture.focus,
@@ -44,7 +44,8 @@ final class PanelExpansionNativeTests: XCTestCase {
             window.isReleasedWhenClosed = false
             window.contentView = host
             defer { window.contentView = nil; window.close() }
-            for id in PanelPluginID.allCases {
+            for kind in PanelPluginKind.allCases {
+                let id = PanelPluginWorkID.builtin(kind)
                 try plugins.perform(.pin(id, true), expecting: plugins.library)
                 for _ in 0..<5 {
                     host.layoutSubtreeIfNeeded()
@@ -241,11 +242,12 @@ final class PanelExpansionNativeTests: XCTestCase {
         if withPlugins {
             fixture.defaults.set(false, forKey: "showTickerLine")
             fixture.defaults.set(false, forKey: "showLyrics")
-            for id in PanelPluginID.allCases {
-                try plugins.perform(.save(.sample(id, now: .now)), expecting: plugins.library)
+            for kind in PanelPluginKind.allCases {
+                let id = PanelPluginWorkID.builtin(kind)
+                try plugins.perform(.save(.sample(kind, now: .now)), expecting: plugins.library)
                 try plugins.perform(.overview(id, true), expecting: plugins.library)
             }
-            try plugins.perform(.pin(.dualClock, true), expecting: plugins.library)
+            try plugins.perform(.pin(.builtin(.dualClock), true), expecting: plugins.library)
         }
         let screen = NSScreen.main?.frame
         let window = NotchWindow(pointerLocation: {

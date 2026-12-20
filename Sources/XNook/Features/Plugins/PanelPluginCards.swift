@@ -14,7 +14,7 @@ struct PluginTimeline<Content: View>: View {
     }
 }
 
-extension PanelPluginID {
+extension PanelPluginKind {
     var tint: Color { self == .dualClock ? .teal : .orange }
 }
 
@@ -22,6 +22,7 @@ struct PanelPluginFace: View {
     let configuration: PanelPluginConfiguration
     let now: Date
     var compact = false
+    var workID: PanelPluginWorkID?
 
     var body: some View {
         Group {
@@ -37,7 +38,7 @@ struct PanelPluginFace: View {
         .monospacedDigit()
         .lineLimit(1)
         .accessibilityElement(children: .combine)
-        .expandedPanelDebugFrame(id: "pluginFace-" + configuration.id.rawValue)
+        .expandedPanelDebugFrame(id: "pluginFace-" + (workID?.rawValue ?? configuration.kind.rawValue))
     }
 
     private func clocks(_ first: CityTime, _ second: CityTime) -> some View {
@@ -101,6 +102,53 @@ struct PanelPluginFace: View {
     }
 }
 
+/// 概览插件条的统一排版规则：宽 540 点及以上两列，其余单列；奇数个时最后一卡通栏。
+/// 预估高度、实际布局、滚动与测量签名都使用这里的同一份结果。
+struct PanelPluginStripLayout: Equatable {
+    let count: Int
+    let width: CGFloat
+    let columns: Int
+    let rows: Int
+    let cardWidth: CGFloat
+    let fullWidthLastRow: Bool
+
+    static let cardHeight: CGFloat = 84
+    static let twoColumnThreshold: CGFloat = 540
+    static let spacing: CGFloat = ExpandedPanelLayout.columnSpacing
+
+    static func resolve(count: Int, width: CGFloat) -> PanelPluginStripLayout {
+        let safeWidth = width.isFinite && width > 0 ? width : 0
+        guard count > 0 else {
+            return PanelPluginStripLayout(count: 0, width: safeWidth, columns: 0, rows: 0,
+                                          cardWidth: 0, fullWidthLastRow: false)
+        }
+        let twoColumns = count >= 2 && safeWidth >= twoColumnThreshold
+        let columns = twoColumns ? 2 : 1
+        let rows = (count + columns - 1) / columns
+        let cardWidth = twoColumns ? max(0, (safeWidth - spacing) / 2) : safeWidth
+        return PanelPluginStripLayout(count: count, width: safeWidth, columns: columns, rows: rows,
+                                      cardWidth: cardWidth, fullWidthLastRow: twoColumns && count % 2 == 1)
+    }
+
+    var height: CGFloat {
+        guard rows > 0 else { return 0 }
+        return CGFloat(rows) * Self.cardHeight + CGFloat(rows - 1) * Self.spacing
+    }
+
+    func rowRanges() -> [Range<Int>] {
+        guard rows > 0 else { return [] }
+        return (0..<rows).map { row in
+            let start = row * columns
+            return start..<min(count, start + columns)
+        }
+    }
+
+    func width(ofRow range: Range<Int>) -> CGFloat {
+        if columns == 2 && range.count == 1 && fullWidthLastRow { return width }
+        return cardWidth
+    }
+}
+
 struct PanelPluginStrip: View {
     let items: [InstalledPanelPlugin]
     let width: CGFloat
@@ -108,42 +156,53 @@ struct PanelPluginStrip: View {
     let open: () -> Void
     @Environment(\.colorScheme) private var scheme
 
-    static let cardHeight: CGFloat = 84
+    static let cardHeight: CGFloat = PanelPluginStripLayout.cardHeight
 
     static func height(count: Int, width: CGFloat) -> CGFloat {
-        guard count > 0 else { return 0 }
-        let rows = width >= 540 ? 1 : count
-        return CGFloat(rows) * cardHeight + CGFloat(rows - 1) * ExpandedPanelLayout.columnSpacing
+        PanelPluginStripLayout.resolve(count: count, width: width).height
     }
 
     var body: some View {
-        let spacing = ExpandedPanelLayout.columnSpacing
-        let horizontal = items.count == 2 && width >= 540
-        let layout = horizontal ? AnyLayout(HStackLayout(spacing: spacing)) : AnyLayout(VStackLayout(spacing: spacing))
-        layout {
-            ForEach(items) { item in
-                let cardWidth = horizontal ? (width - spacing) / 2 : width
-                Button(action: open) {
-                    PluginTimeline(active: active) { date in
-                        PanelPluginFace(configuration: item.configuration, now: date, compact: cardWidth < 370)
+        let layout = PanelPluginStripLayout.resolve(count: items.count, width: width)
+        let spacing = PanelPluginStripLayout.spacing
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(Array(layout.rowRanges().enumerated()), id: \.offset) { _, row in
+                let rowWidth = layout.width(ofRow: row)
+                HStack(spacing: spacing) {
+                    ForEach(Array(row), id: \.self) { index in
+                        card(items[index], width: rowWidth)
                     }
-                    .padding(.horizontal, cardWidth < 200 ? 6 : 14)
-                    .frame(width: cardWidth, height: Self.cardHeight)
-                    .background(IslandStyle.cardRest(for: scheme), in: RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(L10n.localized(zh: "打开插件集市", en: "Open Plug-ins"))
-                .accessibilityIdentifier("pluginOverview-" + item.id.rawValue)
-                .expandedPanelDebugFrame(id: "pluginOverview-" + item.id.rawValue)
             }
         }
+        .frame(width: layout.width, alignment: .leading)
+        .expandedPanelDebugFrame(id: "pluginStrip")
+        .accessibilityIdentifier("pluginStrip")
+    }
+
+    private func card(_ item: InstalledPanelPlugin, width cardWidth: CGFloat) -> some View {
+        Button(action: open) {
+            PluginTimeline(active: active) { date in
+                PanelPluginFace(configuration: item.configuration, now: date,
+                                compact: cardWidth < 370, workID: item.id)
+            }
+            .padding(.horizontal, cardWidth < 200 ? 6 : 14)
+            .frame(width: cardWidth, height: Self.cardHeight)
+            .background(IslandStyle.cardRest(for: scheme), in: RoundedRectangle(cornerRadius: IslandTokens.Radius.sheet))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L10n.localized(zh: "打开插件集市", en: "Open Plug-ins"))
+        .accessibilityIdentifier("pluginOverview-" + item.id.rawValue)
+        .expandedPanelDebugFrame(id: "pluginOverview-" + item.id.rawValue)
     }
 }
 
 struct PinnedPluginLine: View {
-    let configuration: PanelPluginConfiguration
+    let entry: InstalledPanelPlugin
     let active: Bool
+
+    private var configuration: PanelPluginConfiguration { entry.configuration }
 
     var body: some View {
         PluginTimeline(active: active) { date in
@@ -183,8 +242,8 @@ struct PinnedPluginLine: View {
             .lineLimit(1)
             .accessibilityElement(children: .combine)
         }
-        .accessibilityIdentifier("pluginPinned-" + configuration.id.rawValue)
-        .expandedPanelDebugFrame(id: "pluginPinned-" + configuration.id.rawValue)
+        .accessibilityIdentifier("pluginPinned-" + entry.id.rawValue)
+        .expandedPanelDebugFrame(id: "pluginPinned-" + entry.id.rawValue)
     }
 
     private func time(_ city: CityTime) -> some View {

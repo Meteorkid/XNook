@@ -4,23 +4,28 @@ import SwiftUI
 extension L10n {
     static var pluginMarket: String { localized(zh: "插件集市", en: "Plug-ins") }
     static var pluginLocale: Locale { Locale(identifier: isChinese ? "zh_CN" : "en_US") }
+    static var pluginListSeparator: String { isChinese ? "、" : ", " }
 }
 
 @Observable @MainActor
 final class PanelPluginDraft {
     let original: PanelPluginLibrary
-    let id: PanelPluginID
+    let manifest: PanelPluginManifest
+    /// nil 表示从发现页新建官方内置作品；否则编辑已安装作品的本机设置。
+    let workID: PanelPluginWorkID?
     var first = ""
     var second = ""
     var title = ""
     var deadline: Date
 
-    init(id: PanelPluginID, original: PanelPluginLibrary, now: Date) {
-        self.id = id
+    init(manifest: PanelPluginManifest, workID: PanelPluginWorkID?, saved: PanelPluginConfiguration?,
+         original: PanelPluginLibrary, now: Date) {
         self.original = original
+        self.manifest = manifest
+        self.workID = workID
         deadline = now
-        let saved = original.plugin(id)
-        switch saved?.configuration ?? .sample(id, now: now) {
+        let initial = saved ?? PanelPluginConfiguration.sample(manifest.kind, now: now)
+        switch initial {
         case .dualClock(let first, let second):
             self.first = first
             self.second = second
@@ -30,8 +35,11 @@ final class PanelPluginDraft {
         }
     }
 
+    var kind: PanelPluginKind { manifest.kind }
+    var isNew: Bool { workID == nil }
+
     var configuration: PanelPluginConfiguration {
-        switch id {
+        switch kind {
         case .dualClock: return .dualClock(first: first, second: second)
         case .countdown:
             return .countdown(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -52,8 +60,8 @@ struct PanelPluginEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: draft.id.icon).foregroundStyle(draft.id.tint)
-                Text(draft.id.title).font(.headline)
+                Image(systemName: draft.manifest.icon).foregroundStyle(draft.kind.tint)
+                Text(draft.manifest.displayName).font(.headline).lineLimit(1)
                 Spacer()
                 Text(L10n.localized(zh: "实时预览", en: "Live preview")).foregroundStyle(.secondary)
             }
@@ -63,12 +71,12 @@ struct PanelPluginEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     PluginTimeline(active: active) { now in
-                        PanelPluginFace(configuration: draft.configuration, now: now)
+                        PanelPluginFace(configuration: draft.configuration, now: now, workID: draft.workID)
                     }
                     .frame(height: 68)
                     .padding(16)
                     .background(IslandStyle.cardRest(for: scheme), in: RoundedRectangle(cornerRadius: 12))
-                    if draft.id == .dualClock { clockForm } else { countdownForm }
+                    if draft.kind == .dualClock { clockForm } else { countdownForm }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
@@ -82,8 +90,7 @@ struct PanelPluginEditor: View {
                 Button(L10n.localized(zh: "取消", en: "Cancel"), action: onCancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("pluginCancel")
-                Button(draft.original.plugin(draft.id) == nil
-                       ? L10n.localized(zh: "添加插件", en: "Add Plug-in") : L10n.save, action: onSave)
+                Button(draft.isNew ? L10n.localized(zh: "添加插件", en: "Add Plug-in") : L10n.save, action: onSave)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("pluginSave")
             }
@@ -120,13 +127,17 @@ struct PanelPluginEditor: View {
         .expandedPanelDebugFrame(id: "pluginClockForm")
     }
 
-    @ViewBuilder private func pair(_ first: String, _ second: String) -> some View {
-        if let a = ClockCity.find(first), let b = ClockCity.find(second) {
-            Button(a.name + " · " + b.name) {
-                draft.first = first
-                draft.second = second
+    private func pair(_ first: String, _ second: String) -> some View {
+        let a = ClockCity.find(first)
+        let b = ClockCity.find(second)
+        return Group {
+            if let a, let b {
+                Button(a.name + " · " + b.name) {
+                    draft.first = first
+                    draft.second = second
+                }
+                .lineLimit(1)
             }
-            .lineLimit(1)
         }
     }
 
@@ -165,7 +176,7 @@ struct PanelPluginEditor: View {
     }
 }
 
-private struct ClockCityButton: View {
+struct ClockCityButton: View {
     let title: String
     @Binding var selection: String
     @State private var showing = false

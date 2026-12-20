@@ -723,8 +723,8 @@ struct SettingsView: View {
             section(L10n.sectionWidgets) {
                 card {
                     settingRow(L10n.pluginMarket, id: "panelPlugins",
-                               description: L10n.localized(zh: "添加双城时钟和项目倒计时，按需放在概览或收起的小岛上。",
-                                                           en: "Add a world clock or countdown and choose where it appears.")) {
+                               description: L10n.localized(zh: "管理内置、示例和本地导入的插件作品，按需放在概览或收起的小岛上。",
+                                                           en: "Manage built-in, sample, and imported works and choose where they appear.")) {
                         Button { showsPlugins = true } label: {
                             Label(L10n.localized(zh: "添加与管理…", en: "Add & Manage…"), systemImage: "puzzlepiece.extension")
                         }

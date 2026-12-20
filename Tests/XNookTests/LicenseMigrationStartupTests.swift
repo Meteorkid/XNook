@@ -59,7 +59,8 @@ final class LicenseMigrationStartupTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.url?.path, "/api/software-licenses/refresh")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: String])
-        XCTAssertEqual(body, ["productId": "xnook", "deviceId": device, "deviceToken": "legacy-fixture-token"])
+        XCTAssertEqual(body, ["productId": "xnook", "deviceId": device, "deviceName": "Migration Fixture",
+                              "deviceToken": "legacy-fixture-token"])
         XCTAssertTrue(manager.state.allowsAccess)
         XCTAssertTrue(manager.isLicensed)
         XCTAssertEqual(accessTransitions, [true])

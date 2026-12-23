@@ -30,7 +30,7 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
         XCTAssertFalse(manager.state.allowsAccess)
         manager.startMonitoring()
         await fixture.transport.waitUntilRequested()
-        await fixture.transport.complete(data: try fixture.responseData(kind: "trial", entitlement: fixture.now + 14 * 86_400))
+        await fixture.transport.complete(data: try fixture.responseData(kind: "trial", entitlement: fixture.now + 7 * 86_400))
         await waitUntilIdle(manager)
         XCTAssertTrue(manager.state.allowsAccess)
         XCTAssertFalse(manager.isLicensed)
@@ -42,11 +42,11 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
         defer { manager.stopMonitoring() }
         let request = Task { await manager.connect() }
         await fixture.transport.waitUntilRequested()
-        await fixture.transport.complete(data: try fixture.responseData(kind: "trial", entitlement: fixture.now + 14 * 86_400))
+        await fixture.transport.complete(data: try fixture.responseData(kind: "trial", entitlement: fixture.now + 7 * 86_400))
         await request.value
         XCTAssertTrue(manager.state.allowsAccess)
         XCTAssertFalse(manager.isLicensed, "授权视图以此属性控制解绑按钮，试用不能显示")
-        XCTAssertEqual(manager.remainingTrialDays, 14)
+        XCTAssertEqual(manager.remainingTrialDays, 7)
         XCTAssertNotNil(manager.expirySummary)
     }
 
@@ -58,7 +58,7 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
             arguments["appLanguage"] = language
             UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
             XCTAssertEqual(L10n.licenseEnterCode, language == "zh" ? "激活码" : "Activation code")
-            for (kind, chinese, english) in [("monthly", "一个月", "1 month"), ("annual", "一年", "1 year"), ("lifetime", "永久", "Lifetime")] {
+            for (kind, chinese, english) in [("monthly", "限时授权", "Time-limited"), ("annual", "一年", "1 year"), ("lifetime", "永久", "Lifetime")] {
                 let fixture = LicenseLifecycleFixture()
                 let manager = fixture.makeManager()
                 defer { manager.stopMonitoring() }

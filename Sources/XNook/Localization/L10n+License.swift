@@ -59,8 +59,8 @@ extension L10n {
 
     static var licenseExpiredWindowSubtitle: String {
         localized(
-            zh: "联网开始 14 天试用，或输入激活码解锁一个月、一年或永久使用权。",
-            en: "Connect to start a 14-day trial, or enter an activation code for 1 month, 1 year, or Lifetime access."
+            zh: "联网开始 7 天试用，或输入激活码解锁限时授权、一年或永久使用权。",
+            en: "Connect to start a 7-day trial, or enter an activation code for time-limited, 1-year, or Lifetime access."
         )
     }
 

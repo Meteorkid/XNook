@@ -109,7 +109,7 @@ struct LicenseActivationView: View {
 
     /// 试用剩余进度条
     private func trialProgressBar(remaining: Int) -> some View {
-        let fraction = max(0, min(1, Double(remaining) / 14))
+        let fraction = max(0, min(1, Double(remaining) / 7))
         return GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()

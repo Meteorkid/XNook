@@ -139,12 +139,12 @@ final class LicenseManager {
             }
             switch payload.kind {
             case .lifetime: return L10n.localized(zh: "已激活 · 永久", en: "Activated · Lifetime")
-            case .monthly: return L10n.localized(zh: "已激活 · 一个月", en: "Activated · 1 month")
+            case .monthly: return L10n.localized(zh: "已激活 · 限时授权", en: "Activated · Time-limited")
             case .annual: return L10n.localized(zh: "已激活 · 一年", en: "Activated · 1 year")
             case .trial: return L10n.localized(zh: "试用中", en: "Trial")
             }
         case .unconfigured: return L10n.localized(zh: "此版本尚未配置授权公钥", en: "This build has no license public key configured")
-        case .needsConnection: return L10n.localized(zh: "请联网开始 14 天试用，或输入激活码。", en: "Connect to start a 14-day trial, or enter an activation code.")
+        case .needsConnection: return L10n.localized(zh: "请联网开始 7 天试用，或输入激活码。", en: "Connect to start a 7-day trial, or enter an activation code.")
         case .expired: return L10n.localized(zh: "授权或离线使用期限已到，请联网验证或续费", en: "License or offline access has expired. Connect to verify or renew.")
         case .blocked(let reason): return reason
         }

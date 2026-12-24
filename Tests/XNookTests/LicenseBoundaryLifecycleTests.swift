@@ -60,7 +60,7 @@ final class LicenseBoundaryLifecycleTests: XCTestCase {
             arguments["appLanguage"] = language
             UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
             XCTAssertEqual(L10n.licenseEnterCode, language == "zh" ? "激活码" : "Activation code")
-            for (kind, chinese, english) in [("monthly", "一个月", "1 month"), ("annual", "一年", "1 year"), ("lifetime", "永久", "Lifetime")] {
+            for (kind, chinese, english) in [("monthly", "限时授权", "Time-limited"), ("annual", "一年", "1 year"), ("lifetime", "永久", "Lifetime")] {
                 let fixture = LicenseLifecycleFixture()
                 let manager = fixture.makeManager()
                 defer { manager.stopMonitoring() }

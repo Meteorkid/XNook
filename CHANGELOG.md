@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.6.6 (2026-12-24)
+
+### 授权与界面文案
+
+- 将 `monthly` 离线租约在授权状态区的标题由「已激活 · 一个月」/ `Activated · 1 month` 改为通用的「已激活 · 限时授权」/ `Activated · Time-limited`（具体到期时间仍由 `expirySummary` 精确展示），兼容官网后台发放的 7 天 / 14 天限时体验激活码。
+- 同步更新 `LicenseBoundaryLifecycleTests` 对应标题断言。7 天试用、¥9.9 买断、最多 3 台设备与离线 7 天租约规则不变。
+
+[详细发布说明](docs/releases/1.6.6.md)
+
 ## v1.6.5 (2026-12-20)
 
 ### 新增

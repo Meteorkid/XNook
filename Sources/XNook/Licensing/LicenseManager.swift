@@ -188,7 +188,7 @@ final class LicenseManager {
             }
             switch payload.kind {
             case .lifetime: return L10n.localized(zh: "已激活 · 永久", en: "Activated · Lifetime")
-            case .monthly: return L10n.localized(zh: "已激活 · 一个月", en: "Activated · 1 month")
+            case .monthly: return L10n.localized(zh: "已激活 · 限时授权", en: "Activated · Time-limited")
             case .annual: return L10n.localized(zh: "已激活 · 一年", en: "Activated · 1 year")
             case .trial: return L10n.localized(zh: "试用中", en: "Trial")
             }

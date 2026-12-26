@@ -153,7 +153,7 @@ struct PanelPluginStrip: View {
     let items: [InstalledPanelPlugin]
     let width: CGFloat
     let active: Bool
-    let open: () -> Void
+    let open: (PanelPluginWorkID) -> Void
     @Environment(\.colorScheme) private var scheme
 
     static let cardHeight: CGFloat = PanelPluginStripLayout.cardHeight
@@ -181,7 +181,7 @@ struct PanelPluginStrip: View {
     }
 
     private func card(_ item: InstalledPanelPlugin, width cardWidth: CGFloat) -> some View {
-        Button(action: open) {
+        Button { open(item.id) } label: {
             PluginTimeline(active: active) { date in
                 PanelPluginFace(configuration: item.configuration, now: date,
                                 compact: cardWidth < 370, workID: item.id)
@@ -192,7 +192,7 @@ struct PanelPluginStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L10n.localized(zh: "打开插件集市", en: "Open Plug-ins"))
+        .help(L10n.localized(zh: "查看「\(item.name)」详情", en: "Show details for \(item.name)"))
         .accessibilityIdentifier("pluginOverview-" + item.id.rawValue)
         .expandedPanelDebugFrame(id: "pluginOverview-" + item.id.rawValue)
     }

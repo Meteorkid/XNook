@@ -170,7 +170,7 @@ struct PanelPluginVersion: Hashable, Comparable, Codable, CustomStringConvertibl
 
 /// 宿主版本来源：正式 .app 读取 Info.plist，其余场景（测试、命令行）使用当前源码版本。
 enum PanelPluginHost {
-    static let fallbackVersion = "1.6.4"
+    static let fallbackVersion = "1.6.6"
 
     static var currentVersion: PanelPluginVersion {
         let bundle = Bundle.main
@@ -179,18 +179,52 @@ enum PanelPluginHost {
            let version = PanelPluginVersion(string: raw) {
             return version
         }
-        return PanelPluginVersion(string: fallbackVersion) ?? PanelPluginVersion(major: 1, minor: 6, patch: 4)
+        return PanelPluginVersion(string: fallbackVersion) ?? PanelPluginVersion(major: 1, minor: 6, patch: 6)
     }
 }
 
-enum PanelPluginOrigin: String, Codable, Equatable {
+enum PanelPluginOrigin: Codable, Equatable, Sendable {
     case builtin, sample, imported
+    case community(String)
+
+    var isCommunity: Bool {
+        if case .community = self { return true }
+        return false
+    }
+
+    // 继续使用 v2 的单字符串。社区发布者身份取自订阅公钥，不能由作品自报。
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        switch value {
+        case "builtin": self = .builtin
+        case "sample": self = .sample
+        case "imported": self = .imported
+        default:
+            let key = String(value.dropFirst("community.".count))
+            guard value.hasPrefix("community."), key.utf8.count == 64,
+                  key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw PanelPluginFileError.invalidMetadata
+            }
+            self = .community(key)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.singleValueContainer()
+        switch self {
+        case .builtin: try box.encode("builtin")
+        case .sample: try box.encode("sample")
+        case .imported: try box.encode("imported")
+        case .community(let key): try box.encode("community." + key)
+        }
+    }
 
     var badge: String {
         switch self {
         case .builtin: return L10n.localized(zh: "官方内置", en: "Built-in")
         case .sample: return L10n.localized(zh: "示例", en: "Sample")
         case .imported: return L10n.localized(zh: "本地导入", en: "Imported")
+        case .community: return L10n.localized(zh: "社区订阅", en: "Community")
         }
     }
 }

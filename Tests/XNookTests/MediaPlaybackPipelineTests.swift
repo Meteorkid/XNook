@@ -68,6 +68,51 @@ final class MediaPlaybackPipelineTests: XCTestCase {
         XCTAssertTrue(fixture.media.lyricsManager.hasLyrics)
     }
 
+    func testMissingRateDoesNotTransferPlaybackToAnotherTrackOrSource() async {
+        let fixture = PlaybackFixture()
+        await initialLoad(fixture)
+        var snapshot = fixture.sample()
+        snapshot.removeValue(forKey: "playbackRate")
+        fixture.snapshot = snapshot
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertTrue(fixture.media.isPlaying, "一次缺失不应让同一首歌的播放态抖动")
+        snapshot["source"] = "Spotify"
+        fixture.snapshot = snapshot
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertFalse(fixture.media.isPlaying)
+        XCTAssertEqual(fixture.media.playbackRate, 0)
+        fixture.snapshot = fixture.sample()
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertTrue(fixture.media.isPlaying)
+        fixture.snapshot = ["source": fixture.source, "title": "New track"]
+        // 切歌会异步读歌词缓存，等待此轮结束再释放测试环境。
+        await initialLoad(fixture)
+        XCTAssertFalse(fixture.media.isPlaying)
+    }
+
+    func testPersistentFailuresStopMotionButKeepMetadataAndCanResume() async {
+        let fixture = PlaybackFixture()
+        await initialLoad(fixture)
+        fixture.snapshot = ["fetchFailed": true]
+        fixture.date.addTimeInterval(2)
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertTrue(fixture.media.isPlaying)
+        fixture.date.addTimeInterval(4)
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertFalse(fixture.media.isPlaying)
+        XCTAssertEqual(fixture.media.playbackRate, 0)
+        XCTAssertEqual(fixture.media.currentTitle, "Song")
+        XCTAssertTrue(fixture.media.lyricsManager.hasLyrics)
+        fixture.snapshot = fixture.sample()
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertTrue(fixture.media.isPlaying)
+        fixture.date.addTimeInterval(6)
+        fixture.snapshot?.removeValue(forKey: "playbackRate")
+        fixture.snapshot?["positionTimestamp"] = fixture.date
+        await fixture.media.refreshNowPlayingInfo()
+        XCTAssertFalse(fixture.media.isPlaying, "仅刷新位置不能延长过期播放态")
+    }
+
     func testNoPlayerClearsPlaybackState() async {
         let fixture = PlaybackFixture()
         await initialLoad(fixture)
@@ -155,6 +200,29 @@ final class MediaPlaybackPipelineTests: XCTestCase {
         XCTAssertTrue(fixture.lyrics.hasLyrics)
         fixture.media.refreshLyricLine()
         XCTAssertEqual(fixture.media.currentLyricLine, "Early")
+    }
+
+    func testWaitingForSourceDoesNotRestoreLateArtworkOrItsTint() async {
+        let fixture = PlaybackFixture()
+        let started = expectation(description: "Artwork started")
+        var pending: CheckedContinuation<Data?, Never>?
+        fixture.loadArtwork = { _ in
+            await withCheckedContinuation { request in
+                pending = request
+                started.fulfill()
+            }
+        }
+        await initialLoad(fixture)
+        await fulfillment(of: [started], timeout: 1)
+        fixture.snapshot = [NowPlayingProvider.waitingKey: true, "sourceBundleID": "com.apple.Music"]
+        await fixture.media.refreshNowPlayingInfo()
+        let changed = expectation(description: "Late artwork must not be applied when waiting")
+        changed.isInverted = true
+        withObservationTracking { _ = fixture.media.currentArtworkData } onChange: { changed.fulfill() }
+        pending?.resume(returning: Data([1]))
+        await fulfillment(of: [changed], timeout: 0.1)
+        XCTAssertNil(fixture.media.currentArtworkData)
+        XCTAssertNil(fixture.media.artworkPalette)
     }
 
     func testLateArtworkDoesNotBlockMetadataOrReplaceNextTracksCover() async {

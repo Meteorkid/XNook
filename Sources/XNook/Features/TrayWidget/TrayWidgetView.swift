@@ -8,6 +8,7 @@ struct TrayWidgetView: View {
     var onShowAll: (() -> Void)?
     var availableHeight: CGFloat? = nil
     var onFileDrop: (([NSItemProvider]) -> Bool)? = nil
+    var onInteractionChanged: ((Bool) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("reduceMotion") private var reduceMotion = false
     @State private var showAllFiles = false
@@ -38,23 +39,25 @@ struct TrayWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // 标题
-            HStack(spacing: 6) {
-                Image(systemName: "tray.full.fill")
+            HStack(spacing: isDetail ? 3 : 6) {
+                let icon = Image(systemName: "tray.full.fill")
                     .font(.system(size: 13))
                     .foregroundColor(.green)
+                if isDetail {
+                    fittingHeaderItem(icon)
+                } else {
+                    icon
+                }
                 Text(L10n.widgetTray)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .fixedSize()
                     .layoutPriority(2)
                     .expandedPanelDebugFrame(id: "trayHeaderTitle")
-                Spacer(minLength: 4)
+                Spacer(minLength: isDetail ? 0 : 4)
                 if let removed = trayManager.lastRemovedFile {
                     let undo = L10n.localized(zh: "撤销移除", en: "Undo")
-                    ViewThatFits(in: .horizontal) {
-                        fileCount.fixedSize()
-                        Color.clear.frame(width: 0, height: 0)
-                    }
+                    fittingHeaderItem(fileCount)
                     Button { withAnimation(motion) { _ = trayManager.undoRemoval() } } label: {
                         ViewThatFits(in: .horizontal) {
                             Label(undo, systemImage: "arrow.uturn.backward").fixedSize()
@@ -70,8 +73,15 @@ struct TrayWidgetView: View {
                     .accessibilityLabel(undo + " · " + removed.name)
                     .accessibilityIdentifier("trayUndoRemoval")
                     .expandedPanelDebugFrame(id: "trayUndoRemoval")
+                } else if isDetail {
+                    fittingHeaderItem(fileCount)
                 } else {
                     fileCount
+                }
+                if isDetail, let onInteractionChanged {
+                    TrayDetailPinButton(onInteractionChanged: onInteractionChanged)
+                        .buttonStyle(.plain)
+                        .layoutPriority(2)
                 }
             }
             .frame(minHeight: 24)
@@ -136,6 +146,14 @@ struct TrayWidgetView: View {
                 .stroke(trayManager.isDropTargeted ? Color.green.opacity(0.6) : Color.clear, lineWidth: 2)
                 .allowsHitTesting(false)
         )
+    }
+
+    // 窄面板优先保留标题和操作按钮，只有装饰图标与计数可以让位。
+    private func fittingHeaderItem(_ item: some View) -> some View {
+        ViewThatFits(in: .horizontal) {
+            item.fixedSize()
+            Color.clear.frame(width: 0, height: 0)
+        }
     }
 
     private var fileCount: some View {
@@ -266,6 +284,41 @@ struct TrayWidgetView: View {
         Button(L10n.removeFile) { withAnimation(motion) { trayManager.removeFile(file) } }
     }
 
+}
+
+/// 图钉只在当前托盘详情存活，文件增删和撤销不改变它的状态。
+struct TrayDetailPinButton: View {
+    let onInteractionChanged: (Bool) -> Void
+    @State private var isPinned = false
+
+    var body: some View {
+        let action = isPinned
+            ? L10n.localized(zh: "恢复自动收起", en: "Resume auto-hide")
+            : L10n.localized(zh: "本次保持文件托盘展开", en: "Keep the tray open until you leave this page")
+        Button {
+            isPinned.toggle()
+            onInteractionChanged(isPinned)
+        } label: {
+            Image(systemName: isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isPinned ? Color.accentColor : Color.secondary)
+                .frame(width: 24, height: 24)
+                .background(isPinned ? Color.accentColor.opacity(0.16) : .clear, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .help(action)
+        .accessibilityLabel(action)
+        .accessibilityValue(isPinned
+            ? L10n.localized(zh: "已固定", en: "Pinned")
+            : L10n.localized(zh: "自动收起", en: "Auto-hide"))
+        .accessibilityIdentifier("trayKeepOpen")
+        .expandedPanelDebugFrame(id: "trayKeepOpen")
+        .onDisappear {
+            guard isPinned else { return }
+            isPinned = false
+            onInteractionChanged(false)
+        }
+    }
 }
 
 #if !XNOOK_DISABLE_PREVIEWS

@@ -30,12 +30,13 @@ final class MediaAmbientIntegrationTests: XCTestCase {
             XCTFail("集成渲染不得发起歌词网络请求")
             throw URLError(.notConnectedToInternet)
         }, readCache: { _, _, _ in nil }, writeCache: { _, _, _, _, _, _ in })
+        var snapshot: [String: Any] = [
+            "title": "Quiet Working Session", "artist": "Local Preview Artist", "album": "Everyday Moments",
+            "source": "Music", "duration": 240.0, "playerPosition": 75.0, "playbackRate": 1.0,
+            "positionTimestamp": timestamp, "artworkData": artwork
+        ]
         let media = MediaManager(startMonitoring: false, defaults: defaults, lyricsManager: lyrics,
-            infoProvider: { [
-                "title": "Quiet Working Session", "artist": "Local Preview Artist", "album": "Everyday Moments",
-                "source": "Music", "duration": 240.0, "playerPosition": 75.0, "playbackRate": 1.0,
-                "positionTimestamp": timestamp, "artworkData": artwork
-            ] }, artworkProvider: { _ in
+            infoProvider: { snapshot }, artworkProvider: { _ in
                 XCTFail("已提供测试封面，不得请求真实播放器")
                 return nil
             }, clock: { timestamp }, commandSender: { _ in XCTFail("离屏渲染不得发送播放命令") })
@@ -67,6 +68,14 @@ final class MediaAmbientIntegrationTests: XCTestCase {
                 }
             }
         }
+        snapshot = [NowPlayingProvider.waitingKey: true, "sourceBundleID": "com.apple.Music"]
+        await media.refreshNowPlayingInfo()
+        XCTAssertFalse(media.isPlaying)
+        XCTAssertNil(media.currentArtwork)
+        XCTAssertNil(media.artworkPalette, "等待播放器时不应保留上一首歌的氛围色")
+        let version = media.artworkVersion
+        await media.refreshNowPlayingInfo()
+        XCTAssertEqual(media.artworkVersion, version, "等待期间不应每次轮询都重建封面")
     }
 
     private func render(media: MediaManager, defaults: UserDefaults, style: MediaAmbientStyle,

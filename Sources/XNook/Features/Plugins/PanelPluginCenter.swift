@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum PanelPluginTab: Hashable {
-    case discover, added
+    case discover, added, community
 }
 
 @Observable @MainActor
@@ -18,10 +18,35 @@ final class PanelPluginSession {
         var destructive = true
     }
 
+    let community: PluginCommunityFeed
     var tab: PanelPluginTab = .discover
+    var showingSubscription = false {
+        didSet {
+            if showingSubscription {
+                importGeneration += 1
+                statusMessage = nil
+                errorMessage = nil
+            }
+        }
+    }
+    var sortByUpdate = false
+    var onlyUpdates = false
+
+    init(community: PluginCommunityFeed? = nil) {
+        self.community = community ?? .shared
+    }
     var query = ""
     var category: PanelPluginCategory?
-    var detailID: PanelPluginWorkID?
+    // 同一 ID 可能同时出现在示例、订阅目录和本机库中，刷新时不能换成另一条记录。
+    private struct DetailSelection {
+        let id: PanelPluginWorkID
+        var origin: PanelPluginOrigin
+        var installed: Bool
+        let subscription: PanelPluginOrigin?
+    }
+
+    private var detail: DetailSelection?
+    var detailID: PanelPluginWorkID? { detail?.id }
     var draft: PanelPluginDraft?
     var creator: PanelPluginCreatorDraft?
     var pendingImport: PanelPluginImportPreview?
@@ -54,10 +79,16 @@ final class PanelPluginSession {
         }
     }
 
-    /// 发现页/已添加共用的条目：官方内置 → 示例 → 其他已安装作品（含已从示例移除的作品）。
+    /// 已安装记录优先展示本机状态，远端候选版本单独用于预览，不能直接替换。
     func entries(library: PanelPluginLibrary) -> [PanelPluginCatalogEntry] {
-        let catalog = PanelPluginCatalog.builtinEntries()
+        var catalog = PanelPluginCatalog.builtinEntries()
             + samples.map { PanelPluginCatalogEntry(manifest: $0, origin: .sample) }
+        if let directory = community.catalog, let origin = community.origin {
+            let existing = Set(catalog.map(\.id))
+            catalog += directory.entries.compactMap { entry in
+                existing.contains(entry.manifest.id) ? nil : PanelPluginCatalogEntry(manifest: entry.manifest, origin: origin)
+            }
+        }
         var list = catalog.map { entry -> PanelPluginCatalogEntry in
             guard let installed = library.plugin(entry.id) else { return entry }
             return PanelPluginCatalogEntry(manifest: installed.manifest, origin: installed.origin)
@@ -68,20 +99,79 @@ final class PanelPluginSession {
         return list
     }
 
+    // 订阅源可以沿用示例 ID。列表和详情共用同一套来源选择规则。
+    private func subscriptionEntry(_ item: PluginCommunityCatalog.Entry, origin: PanelPluginOrigin,
+                                   library: PanelPluginLibrary) -> PanelPluginCatalogEntry {
+        if let installed = library.plugin(item.manifest.id) {
+            return PanelPluginCatalogEntry(manifest: installed.manifest, origin: installed.origin)
+        }
+        return PanelPluginCatalogEntry(manifest: item.manifest, origin: origin)
+    }
+
+    private func catalogEntry(_ id: PanelPluginWorkID, in library: PanelPluginLibrary) -> PanelPluginCatalogEntry? {
+        if tab == .community, community.configured {
+            guard let item = community.entry(id), let origin = community.origin else { return nil }
+            return subscriptionEntry(item, origin: origin, library: library)
+        }
+        if tab == .added, library.plugin(id) == nil { return nil }
+        return entries(library: library).first { $0.id == id }
+    }
+
+    func detailEntry(library: PanelPluginLibrary) -> PanelPluginCatalogEntry? {
+        guard let detail, detail.installed == (library.plugin(detail.id) != nil),
+              tab != .community || detail.subscription == community.origin,
+              let entry = catalogEntry(detail.id, in: library), entry.origin == detail.origin else { return nil }
+        return entry
+    }
+
     func visibleEntries(library: PanelPluginLibrary) -> [PanelPluginCatalogEntry] {
-        var list = entries(library: library)
-        if tab == .added { list = list.filter { library.plugin($0.id) != nil } }
+        var list: [PanelPluginCatalogEntry]
+        switch tab {
+        case .discover:
+            list = entries(library: library)
+        case .added:
+            list = entries(library: library).filter {
+                guard let installed = library.plugin($0.id) else { return false }
+                return !onlyUpdates || community.update(for: installed) != nil
+            }
+        case .community where !community.configured:
+            list = entries(library: library).filter { $0.origin == .sample }
+        case .community:
+            guard let directory = community.catalog, let origin = community.origin else { return [] }
+            list = directory.entries.sorted {
+                let a = sortByUpdate ? $0.updatedOn : $0.publishedOn
+                let b = sortByUpdate ? $1.updatedOn : $1.publishedOn
+                return a == b ? $0.manifest.id.rawValue < $1.manifest.id.rawValue : a > b
+            }.map { subscriptionEntry($0, origin: origin, library: library) }
+        }
         if let category { list = list.filter { $0.manifest.category == category } }
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !term.isEmpty {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        if !terms.isEmpty {
             list = list.filter { entry in
                 let manifest = entry.manifest
-                return [manifest.displayName, manifest.name, manifest.nameEN ?? "", manifest.author,
-                        manifest.displaySummary, manifest.summary, manifest.summaryEN ?? "", manifest.id.rawValue]
-                    .contains { $0.localizedCaseInsensitiveContains(term) }
+                let fields = [manifest.name, manifest.nameEN ?? "", manifest.author, manifest.summary,
+                              manifest.summaryEN ?? "", manifest.id.rawValue, manifest.kind.title,
+                              manifest.category.title, manifest.category.rawValue, manifest.kind.rawValue]
+                return terms.allSatisfy { word in fields.contains { $0.localizedCaseInsensitiveContains(word) } }
             }
         }
         return list
+    }
+
+    func previewSubscription(_ manifest: PanelPluginManifest, library: PanelPluginLibrary) {
+        statusMessage = nil
+        pendingImport = nil
+        guard let origin = community.origin, let source = community.source,
+              community.entry(manifest.id)?.manifest == manifest, !community.busy else {
+            errorMessage = PluginSubscriptionError.changed.localizedDescription
+            return
+        }
+        guard library.plugin(manifest.id).map({ $0.origin == origin }) ?? true else {
+            errorMessage = L10n.localized(zh: "该 ID 已由其他来源的作品使用。", en: "A work from another source uses this ID.")
+            return
+        }
+        let label = origin.badge + " · " + (source.url.host ?? "") + " · " + String(source.identity.prefix(10))
+        importManifest(manifest, sourceName: label, origin: origin, library: library)
     }
 
     func edit(_ kind: PanelPluginKind, library: PanelPluginLibrary, now: Date = .now) {
@@ -111,6 +201,7 @@ final class PanelPluginSession {
         let change: PanelPluginLibrary.Change = draft.workID.map { .edit($0, draft.configuration) }
             ?? .save(draft.configuration)
         guard perform(change, in: store, expecting: draft.original, now: now) else { return }
+        if detailID == draft.manifest.id { detail?.installed = true }
         let name = draft.manifest.displayName
         statusMessage = draft.isNew
             ? L10n.localized(zh: "已添加「\(name)」。", en: "Added “\(name)”.")
@@ -159,10 +250,11 @@ final class PanelPluginSession {
         guard perform(pending.action, in: store, expecting: pending.original) else { return }
         switch pending.action {
         case .remove(let id):
-            if detailID == id { detailID = nil }
+            if detailID == id { detail = nil }
             statusMessage = L10n.localized(zh: "已移除作品。", en: "Work removed.")
         case .rollback(let id):
             if let entry = store.library.plugin(id) {
+                if detailID == id { detail?.origin = entry.origin }
                 statusMessage = L10n.localized(zh: "已将「\(entry.name)」回退到 \(entry.version.description)。",
                                                en: "Rolled back \(entry.name) to \(entry.version.description).")
             }
@@ -195,7 +287,7 @@ final class PanelPluginSession {
         statusMessage = nil
         do {
             pendingImport = try work()
-            detailID = nil
+            detail = nil
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -215,7 +307,7 @@ final class PanelPluginSession {
     }
 
     fileprivate var canAcceptAsyncImport: Bool {
-        creator == nil && draft == nil && confirmation == nil
+        creator == nil && draft == nil && confirmation == nil && !showingSubscription
     }
 
     func beginAsyncImport() -> Int {
@@ -247,9 +339,14 @@ final class PanelPluginSession {
         importGeneration += 1
         guard let preview = pendingImport else { return }
         errorMessage = nil
+        guard community.isCurrent(preview) else {
+            pendingImport = nil
+            errorMessage = PluginSubscriptionError.changed.localizedDescription
+            return
+        }
         if case .alreadyInstalled(let version) = preview.action {
             pendingImport = nil
-            detailID = nil
+            detail = nil
             statusMessage = L10n.localized(zh: "该作品 \(version) 已安装，无需重复添加。",
                                            en: "Version \(version) is already installed.")
             return
@@ -262,13 +359,18 @@ final class PanelPluginSession {
             statusMessage = L10n.localized(zh: "已添加「\(name)」。可点「设置」调整本机内容。",
                                            en: "Added \(name). Choose Edit to customize it.")
         case .update(let previous):
-            statusMessage = L10n.localized(zh: "已将「\(name)」更新到 \(preview.manifest.version.description)，可在详情中回退到 \(previous)。",
-                                           en: "Updated \(name) to \(preview.manifest.version.description). You can roll back to \(previous) in Details.")
+            if store.library.plugin(preview.manifest.id)?.canRollback == true {
+                statusMessage = L10n.localized(zh: "已将「\(name)」更新到 \(preview.manifest.version.description)，可在详情中回退到 \(previous)。",
+                                               en: "Updated \(name) to \(preview.manifest.version.description). You can roll back to \(previous) in Details.")
+            } else {
+                statusMessage = L10n.localized(zh: "已更新「\(name)」。旧版已撤回，请手动启用新版。",
+                                               en: "Updated \(name). The previous version was withdrawn. Enable the new version when ready.")
+            }
         case .alreadyInstalled:
             break
         }
         pendingImport = nil
-        detailID = nil
+        detail = nil
     }
 
     func cancelImport() {
@@ -281,7 +383,7 @@ final class PanelPluginSession {
         errorMessage = nil
         statusMessage = nil
         draft = nil
-        detailID = nil
+        detail = nil
         pendingImport = nil
         creator = PanelPluginCreatorDraft()
     }
@@ -324,16 +426,27 @@ final class PanelPluginSession {
         }
     }
 
-    func openDetail(_ id: PanelPluginWorkID) {
+    func openDetail(_ id: PanelPluginWorkID, in library: PanelPluginLibrary) {
+        guard let entry = catalogEntry(id, in: library) else { return closeDetail() }
+        openDetail(entry, in: library)
+    }
+
+    fileprivate func openDetail(_ entry: PanelPluginCatalogEntry, in library: PanelPluginLibrary) {
         importGeneration += 1
         errorMessage = nil
         statusMessage = nil
-        detailID = id
+        detail = DetailSelection(id: entry.id, origin: entry.origin, installed: library.plugin(entry.id) != nil,
+                                 subscription: tab == .community ? community.origin : nil)
+    }
+
+    func openInstalledDetail(_ id: PanelPluginWorkID, in library: PanelPluginLibrary) {
+        tab = .added
+        openDetail(id, in: library)
     }
 
     func closeDetail() {
         importGeneration += 1
-        detailID = nil
+        detail = nil
     }
 }
 
@@ -355,6 +468,7 @@ struct PanelPluginCenter<Header: View>: View {
     }
 
     var body: some View {
+        let detail = session.detailEntry(library: store.library)
         VStack(spacing: 0) {
             if let draft = session.draft {
                 PanelPluginEditor(draft: draft, active: activity.isActive, onCancel: {
@@ -376,12 +490,13 @@ struct PanelPluginCenter<Header: View>: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .expandedPanelDebugFrame(id: "pluginLoadError")
+                } else if session.showingSubscription {
+                    PluginCommunitySettings(feed: session.community, store: store) { session.showingSubscription = false }
                 } else if let pending = session.pendingImport {
                     PanelPluginImportView(preview: pending, active: activity.isActive,
                         onCancel: { session.cancelImport() },
                         onConfirm: { session.confirmImport(in: store) })
-                } else if let detailID = session.detailID,
-                          let entry = session.entries(library: library).first(where: { $0.id == detailID }) {
+                } else if let entry = detail {
                     PanelPluginDetailView(entry: entry, installed: library.plugin(entry.id),
                         pinned: library.pinnedID == entry.id,
                         active: activity.isActive,
@@ -390,7 +505,8 @@ struct PanelPluginCenter<Header: View>: View {
                         onEdit: { session.edit(entry.id, library: library) },
                         onRequest: { action in
                             session.request(action, in: store, expecting: library)
-                        })
+                        }, community: session.community,
+                        onUpdate: { session.previewSubscription($0, library: library) })
                 } else {
                     collection
                 }
@@ -430,6 +546,7 @@ struct PanelPluginCenter<Header: View>: View {
             session.loadSamplesIfNeeded()
             store.reload()
         }
+        .task { await session.community.restore(in: store) }
         .background(SettingsWindowReader { window in
             guard windowID != ObjectIdentifier(window) else { return }
             DispatchQueue.main.async {
@@ -443,10 +560,9 @@ struct PanelPluginCenter<Header: View>: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             store.reload()
-            if let detailID = session.detailID,
-               !session.entries(library: store.library).contains(where: { $0.id == detailID }) {
-                session.detailID = nil
-            }
+        }
+        .onChange(of: session.detailID != nil && detail == nil, initial: true) { _, invalid in
+            if invalid { session.closeDetail() }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in activity.setSystemAwake(false) }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in activity.setSystemAwake(true) }
@@ -501,6 +617,8 @@ struct PanelPluginCenter<Header: View>: View {
         switch entry.origin {
         case .builtin:
             session.edit(entry.manifest.kind, library: store.library)
+        case .community:
+            session.previewSubscription(entry.manifest, library: store.library)
         case .sample, .imported:
             session.importManifest(entry.manifest, sourceName: nil, origin: entry.origin, library: store.library)
         }
@@ -513,6 +631,7 @@ struct PanelPluginCenter<Header: View>: View {
             HStack(spacing: 8) {
                 Picker(L10n.localized(zh: "插件视图", en: "Plug-in view"), selection: $session.tab) {
                     Text(L10n.localized(zh: "发现", en: "Discover")).tag(PanelPluginTab.discover)
+                    Text(L10n.localized(zh: "社区", en: "Community")).tag(PanelPluginTab.community)
                     Text(L10n.localized(zh: "已添加 (\(library.installed.count))", en: "Added (\(library.installed.count))"))
                         .tag(PanelPluginTab.added)
                 }
@@ -533,6 +652,9 @@ struct PanelPluginCenter<Header: View>: View {
             }
             .frame(height: 24)
             searchBar
+            if session.tab == .community {
+                PluginCommunityBar(session: session, store: store)
+            }
             if items.isEmpty {
                 emptyState(library: library)
             } else {
@@ -583,7 +705,16 @@ struct PanelPluginCenter<Header: View>: View {
             .pickerStyle(.menu).labelsHidden()
             .frame(width: 128)
             .accessibilityIdentifier("pluginCategory")
+            if session.tab == .added && (session.onlyUpdates || libraryHasUpdates) {
+                Toggle(L10n.localized(zh: "可更新", en: "Updates"), isOn: $session.onlyUpdates)
+                    .toggleStyle(.button)
+                    .accessibilityIdentifier("pluginUpdatesFilter")
+            }
         }
+    }
+
+    private var libraryHasUpdates: Bool {
+        store.library.installed.contains { session.community.update(for: $0) != nil }
     }
 
     @ViewBuilder
@@ -596,12 +727,21 @@ struct PanelPluginCenter<Header: View>: View {
                 Text(L10n.localized(zh: "还没有添加作品", en: "No works added yet"))
                 Button(L10n.localized(zh: "浏览发现", en: "Browse Discover")) { session.tab = .discover }
                     .accessibilityIdentifier("pluginBrowseAll")
+            } else if session.tab == .community && session.community.configured && session.community.catalog?.entries.isEmpty != false {
+                if session.community.busy {
+                    Text(L10n.localized(zh: "正在验证目录…", en: "Verifying catalog…"))
+                } else if session.community.catalog == nil {
+                    Text(L10n.localized(zh: "目录暂不可用，请刷新或检查订阅。", en: "Catalog unavailable. Refresh or check your subscription."))
+                } else {
+                    Text(L10n.localized(zh: "这个订阅源暂时没有上架作品。", en: "This catalog currently has no works."))
+                }
             } else {
                 Text(L10n.localized(zh: "没有匹配的作品，试试其他关键词或分类。",
                                     en: "No matching works. Try another search or category."))
                 Button(L10n.localized(zh: "清除筛选", en: "Clear Filters")) {
                     session.query = ""
                     session.category = nil
+                    session.onlyUpdates = false
                 }
                 .accessibilityIdentifier("pluginClearFilters")
             }
@@ -627,14 +767,16 @@ struct PanelPluginCenter<Header: View>: View {
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
                         .lineLimit(1).fixedSize()
                     PluginOriginBadge(origin: entry.origin)
-                    if installed?.canRollback == true {
+                    if installed?.withdrawn == true {
+                        Text(L10n.localized(zh: "已撤回", en: "Withdrawn")).font(.caption).foregroundStyle(.red)
+                    } else if installed?.canRollback == true {
                         Text(L10n.localized(zh: "可回退", en: "Rollback ready"))
                             .font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1).fixedSize()
                     }
                 }
                 Text(manifest.author + " · " + manifest.kind.title)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Text(manifest.displaySummary)
+                Text(session.tab == .community ? session.community.subtitle(for: entry) : manifest.displaySummary)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -648,14 +790,23 @@ struct PanelPluginCenter<Header: View>: View {
                                }))
                             .labelsHidden().toggleStyle(.switch).controlSize(.mini)
                             .accessibilityIdentifier("pluginEnable-" + entry.id.rawValue)
+                            .disabled(installed.withdrawn == true)
                     } else {
                         Text(installed.enabled ? L10n.localized(zh: "已添加", en: "Added")
                                                : L10n.localized(zh: "已停用", en: "Disabled"))
                             .font(.caption).foregroundStyle(installed.enabled ? Color.secondary : Color.orange)
                             .fixedSize()
                     }
-                    Button(L10n.localized(zh: "设置", en: "Edit")) { session.edit(entry.id, library: library) }
-                        .accessibilityIdentifier("pluginEdit-" + entry.id.rawValue)
+                    if let update = session.community.update(for: installed) {
+                        Button(L10n.localized(zh: "更新", en: "Update")) {
+                            session.previewSubscription(update, library: library)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("pluginUpdate-" + entry.id.rawValue)
+                    } else {
+                        Button(L10n.localized(zh: "设置", en: "Edit")) { session.edit(entry.id, library: library) }
+                            .accessibilityIdentifier("pluginEdit-" + entry.id.rawValue)
+                    }
                 } else {
                     Button(entry.origin == .builtin ? L10n.localized(zh: "添加…", en: "Add…")
                                                      : L10n.localized(zh: "添加", en: "Add")) {
@@ -664,7 +815,7 @@ struct PanelPluginCenter<Header: View>: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("pluginAdd-" + entry.id.rawValue)
                 }
-                Button { session.openDetail(entry.id) } label: {
+                Button { session.openDetail(entry, in: library) } label: {
                     Image(systemName: "info.circle").frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
@@ -743,6 +894,8 @@ struct PanelPluginDetailView: View {
     let onAdd: () -> Void
     let onEdit: () -> Void
     let onRequest: (PanelPluginLibrary.Change) -> Void
+    var community: PluginCommunityFeed? = nil
+    var onUpdate: (PanelPluginManifest) -> Void = { _ in }
     @Environment(\.colorScheme) private var scheme
 
     private var manifest: PanelPluginManifest { entry.manifest }
@@ -757,6 +910,13 @@ struct PanelPluginDetailView: View {
                 .accessibilityIdentifier("pluginDetailBack")
                 Text(L10n.localized(zh: "作品详情", en: "Work Details")).font(.headline)
                 Spacer()
+                if let update = community?.update(for: installed) {
+                    Button(L10n.localized(zh: "预览更新", en: "Preview Update") + " v" + update.version.description) {
+                        onUpdate(update)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("pluginDetailUpdate")
+                }
             }
             .frame(height: 36)
             .padding(.horizontal, 16)
@@ -773,6 +933,10 @@ struct PanelPluginDetailView: View {
                         installedSection(installed)
                     } else {
                         uninstalledSection
+                    }
+                    if let community, let note = community.detailNote(for: entry, installed: installed) {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -811,6 +975,7 @@ struct PanelPluginDetailView: View {
 
     private var statusText: String {
         guard let installed else { return L10n.localized(zh: "未添加", en: "Not added") }
+        if installed.withdrawn == true { return L10n.localized(zh: "已撤回", en: "Withdrawn") }
         return installed.enabled ? L10n.localized(zh: "已添加并启用", en: "Added & enabled")
                                  : L10n.localized(zh: "已添加 · 已停用", en: "Added · disabled")
     }
@@ -876,6 +1041,7 @@ struct PanelPluginDetailView: View {
                        isOn: Binding(get: { installed.enabled }, set: { value in
                            onRequest(.enable(entry.id, value))
                        }))
+                    .disabled(installed.withdrawn == true)
                     .accessibilityIdentifier("pluginDetailEnable")
                 Toggle(L10n.localized(zh: "显示在概览", en: "Show in Overview"),
                        isOn: Binding(get: { installed.inOverview }, set: { value in
@@ -1010,8 +1176,12 @@ struct PanelPluginImportView: View {
             return L10n.localized(zh: "预览不会写入面板；确认后保存，默认启用、概览与常驻关闭。",
                                   en: "Preview writes nothing. Confirming saves it enabled, with Overview and Pin off.")
         case .update:
-            return L10n.localized(zh: "更新保留当前本机设置与显示位置；失败时旧版仍然可用。",
-                                  en: "Updates keep your local settings and placement; the old version stays usable on failure.")
+            if preview.installedBefore?.withdrawn == true {
+                return L10n.localized(zh: "旧版已撤回，无法回退。更新后保留设置，需手动启用。",
+                                      en: "The old version was withdrawn. Settings stay. Enable the update manually.")
+            }
+            return L10n.localized(zh: "更新会保留本机设置与显示位置。更新失败仍能使用旧版。",
+                                  en: "Updates keep your settings and placement. If the update fails, the old version stays available.")
         case .alreadyInstalled:
             return L10n.localized(zh: "内容一致，无需重复导入。", en: "Same content. No need to import again.")
         }
@@ -1123,9 +1293,10 @@ struct PanelPluginImportView: View {
 
 struct StandalonePluginCenter: View {
     let store: PanelPluginStore
+    var session: PanelPluginSession? = nil
     let onClose: () -> Void
     var body: some View {
-        PanelPluginCenter(store: store) {
+        PanelPluginCenter(store: store, session: session) {
             HStack {
                 Label(L10n.pluginMarket, systemImage: "puzzlepiece.extension").font(.headline)
                 Spacer()

@@ -94,6 +94,83 @@ final class TaskInboxPreviewTests: XCTestCase {
         XCTAssertEqual(fixture.tray.files.first?.id, first.id)
     }
 
+    func testTrayPinReleasesOnlyItsOwnInteractionOnExit() throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证托盘图钉动作")
+        }
+        _ = NSApplication.shared
+        var interactions: [Bool] = []
+        var trigger: (() -> Void)?
+        let button = TrayDetailPinButton { interactions.append($0) }
+            .buttonStyle(TrayPinTestStyle { trigger = $0 })
+        let host = NSHostingView(rootView: AnyView(button))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 40, height: 40),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        func settle() {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        settle()
+        try XCTUnwrap(trigger)()
+        settle()
+        XCTAssertEqual(interactions, [true])
+        try XCTUnwrap(trigger)()
+        settle()
+        host.rootView = AnyView(EmptyView())
+        settle()
+        XCTAssertEqual(interactions, [true, false], "已解锁时退出不应重复释放")
+        trigger = nil
+        host.rootView = AnyView(button)
+        settle()
+        try XCTUnwrap(trigger)()
+        settle()
+        host.rootView = AnyView(EmptyView())
+        settle()
+        XCTAssertEqual(interactions, [true, false, true, false], "仍固定时退出必须恢复自动收起")
+        XCTAssertFalse(window.isVisible)
+    }
+
+    func testTrayPinFitsBesideUndoAndAppearsOnlyInActiveDetail() throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证托盘图钉布局")
+        }
+        _ = NSApplication.shared
+        let fixture = try WorkflowPreviewFixture(historyCount: 0, trayFileCount: 1)
+        defer { fixture.cleanUp() }
+        let output = WorkflowPreviewEvidence.directory.appendingPathComponent("tray-pin")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        let detail = TrayWidgetView(trayManager: fixture.tray, isDetail: true, onInteractionChanged: { _ in })
+        for language in ["zh", "en"] {
+            var arguments = original
+            arguments["appLanguage"] = language
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            for width in [CGFloat(120), 420] {
+                let size = CGSize(width: width, height: 156)
+                let suffix = "\(language)-\(Int(width)).png"
+                try render(detail, size: size, scheme: .light, defaults: fixture.defaults,
+                    path: output.appendingPathComponent("populated-" + suffix), controls: ["trayHeaderTitle", "trayKeepOpen"])
+                fixture.tray.removeFile(try XCTUnwrap(fixture.tray.files.first))
+                XCTAssertTrue(fixture.tray.files.isEmpty)
+                try render(detail, size: size, scheme: .dark, defaults: fixture.defaults,
+                    path: output.appendingPathComponent("empty-" + suffix),
+                    controls: ["trayHeaderTitle", "trayUndoRemoval", "trayKeepOpen", "expandedPanelTrayDropZone"])
+                XCTAssertTrue(fixture.tray.undoRemoval())
+            }
+        }
+        for isDetail in [false, true] {
+            let tray = TrayWidgetView(trayManager: fixture.tray, isDetail: isDetail,
+                onInteractionChanged: isDetail ? nil : { _ in })
+            try render(tray, size: CGSize(width: 200, height: 156), scheme: .dark, defaults: fixture.defaults,
+                path: output.appendingPathComponent(isDetail ? "inactive.png" : "overview.png"),
+                controls: ["trayHeaderTitle"], absentControls: ["trayKeepOpen"])
+        }
+    }
+
     func testInboxAndGridEntryRenderInBothLanguagesAndAppearances() async throws {
         guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
             throw XCTSkip("需要隔离待办收件箱界面渲染")
@@ -161,7 +238,7 @@ final class TaskInboxPreviewTests: XCTestCase {
     }
 
     private func render<Content: View>(_ content: Content, size: NSSize, scheme: ColorScheme,
-                                      defaults: UserDefaults, path: URL, controls: [String] = []) throws {
+                                      defaults: UserDefaults, path: URL, controls: [String] = [], absentControls: [String] = []) throws {
         var frames: [String: CGRect] = [:]
         let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height)
             .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme).defaultAppStorage(defaults)
@@ -180,6 +257,7 @@ final class TaskInboxPreviewTests: XCTestCase {
         }
         XCTAssertFalse(window.isVisible)
         XCTAssertEqual(host.bounds.size, size)
+        for key in absentControls { XCTAssertNil(frames[key], key) }
         for (index, key) in controls.enumerated() {
             let frame = try XCTUnwrap(frames[key], key)
             XCTAssertFalse(frame.isEmpty, key)
@@ -193,5 +271,14 @@ final class TaskInboxPreviewTests: XCTestCase {
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         XCTAssertGreaterThan(png.count, 1000)
         try png.write(to: path, options: .atomic)
+    }
+}
+
+/// 在离屏宿主内触发生产按钮的动作，不发送系统鼠标事件。
+private struct TrayPinTestStyle: PrimitiveButtonStyle {
+    let capture: (@escaping () -> Void) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onAppear { capture(configuration.trigger) }
     }
 }

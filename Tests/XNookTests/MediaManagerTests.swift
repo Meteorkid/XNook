@@ -11,9 +11,10 @@ final class MediaManagerTests: XCTestCase {
         let firstRequest = try XCTUnwrap(gate.begin())
         XCTAssertNil(gate.begin())
 
-        gate.timeout(requestID: firstRequest)
+        XCTAssertTrue(gate.timeout(requestID: firstRequest))
         let secondRequest = try XCTUnwrap(gate.begin())
 
+        XCTAssertFalse(gate.timeout(requestID: firstRequest))
         XCTAssertFalse(gate.finish(requestID: firstRequest))
         XCTAssertTrue(gate.finish(requestID: secondRequest))
         XCTAssertFalse(gate.isInFlight)

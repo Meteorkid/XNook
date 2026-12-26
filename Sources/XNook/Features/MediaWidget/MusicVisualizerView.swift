@@ -1,5 +1,18 @@
 import SwiftUI
 
+struct CollapsedMediaMotion {
+    let animateIndicator: Bool
+    let scrollTicker: Bool
+
+    init(canAnimate: Bool, isPlaying: Bool, waitingForSource: Bool,
+         captionVisible: Bool, captionFresh: Bool, captionPaused: Bool) {
+        // 字幕可以来自 OCR 或其他应用，也能在暂停后保留，不能当成播放器正在播放的证据。
+        let active = canAnimate && !waitingForSource
+        animateIndicator = active && isPlaying
+        scrollTicker = active && !captionPaused && (isPlaying || (captionVisible && captionFresh))
+    }
+}
+
 /// 音频波形可视化动画 — 播放时跳动，暂停时静止
 struct MusicVisualizerView: View {
     let isPlaying: Bool

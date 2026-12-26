@@ -1048,7 +1048,7 @@ final class PanelPluginTests: XCTestCase {
         XCTAssertNotNil(session.creator)
         session.cancelCreating()
         let staleToken = session.beginAsyncImport()
-        session.openDetail(.builtinWorldClock)
+        session.openDetail(.builtinWorldClock, in: watcher.library)
         await session.importFile(file, store: watcher, generation: staleToken)
         XCTAssertNil(session.pendingImport)
         XCTAssertEqual(session.detailID, .builtinWorldClock)

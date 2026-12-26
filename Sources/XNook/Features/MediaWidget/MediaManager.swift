@@ -88,9 +88,9 @@ struct MediaInfoFetchGate {
         return currentRequestID
     }
 
-    mutating func timeout(requestID: Int) {
-        guard isInFlight, requestID == currentRequestID else { return }
-        isInFlight = false
+    @discardableResult
+    mutating func timeout(requestID: Int) -> Bool {
+        finish(requestID: requestID)
     }
 
     mutating func finish(requestID: Int) -> Bool {
@@ -199,6 +199,8 @@ final class MediaManager {
     private var userActionDeadline: Date = .distantPast
     /// 本地播放态切换前取得的快照，即使仍在五秒内，也不能重新建立时间锚点。
     private var playbackSampleNotBefore: Date = .distantPast
+    /// 播放状态与播放位置是独立采样。位置更新本身不能证明正在播放。
+    @ObservationIgnored private var lastPlaybackStateAt: Date = .distantPast
 
     // MARK: - Init
 
@@ -486,7 +488,9 @@ final class MediaManager {
         let timeout = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: Self.infoFetchTimeoutNanoseconds) }
             catch { return }
-            self?.infoFetchGate.timeout(requestID: requestID)
+            guard let self, !self.monitoringStopped, self.playbackGeneration == generation,
+                  self.infoFetchGate.timeout(requestID: requestID) else { return }
+            self.expireUnconfirmedPlayback()
         }
         let info = await infoProvider()
         timeout.cancel()
@@ -494,18 +498,34 @@ final class MediaManager {
         applyNowPlayingInfo(info)
     }
 
+    /// 单次漏读保留播放态。连续缺失时沿用歌词的五秒容差，保留曲目信息供下次校准。
+    private func expireUnconfirmedPlayback() {
+        guard isPlaying, !seekStatus.isPending,
+              clock().timeIntervalSince(max(lastPlaybackStateAt, playbackSampleNotBefore)) >= 5 else { return }
+        isPlaying = false
+        playbackRate = 0
+        hasAuthoritativePlaybackPosition = false
+        hasTrustedPausedPosition = false
+        stopProgressTimer()
+    }
+
     private func applyNowPlayingInfo(_ info: [String: Any]) {
         // 锁定来源不在播放：清空内容并显示等待提示，绝不沿用其他播放器的曲目，
         // 也绝不把控制命令发给系统当前 Now Playing 的那个应用。
         if info[NowPlayingProvider.waitingKey] as? Bool == true {
+            if !isWaitingForPreferredSource {
+                clearTrackArtwork()
+                artworkVersion += 1
+                refreshArtworkPalette()
+            }
             isWaitingForPreferredSource = true
             isPlaying = false
             playbackRate = 0
+            lastPlaybackStateAt = .distantPast
             currentTitle = ""
             currentArtist = ""
             currentAlbum = ""
             currentLyricLine = ""
-            currentArtworkData = nil
             currentSource = MediaSource.from(info: info)
             currentTrackIdentity = nil
             hasAuthoritativePlaybackPosition = false
@@ -527,6 +547,7 @@ final class MediaManager {
 
         // 临时超时不是“播放器已关闭”，保留最后一次可靠内容，等下次轮询校准。
         if info["fetchFailed"] as? Bool == true {
+            expireUnconfirmedPlayback()
             if !defaults.bool(forKey: "showLyrics") {
                 lyricsManager.reset()
                 currentLyricLine = ""
@@ -535,10 +556,6 @@ final class MediaManager {
             refreshLyricLine()
             startProgressTimerIfNeeded()
             return
-        }
-        if info.isEmpty {
-            isPlaying = false
-            playbackRate = 0
         }
         let newTitle = info["title"] as? String ?? ""
         let newArtist = info["artist"] as? String ?? ""
@@ -557,11 +574,7 @@ final class MediaManager {
         )
         if trackChanged {
             cancelSeek()
-            artworkRequestID += 1
-            artworkTask?.cancel()
-            artworkTask = nil
-            nextArtworkRetry = .distantPast
-            currentArtworkData = nil
+            clearTrackArtwork()
             self.currentLyricLine = ""
             self.hasAuthoritativePlaybackPosition = false
             self.hasTrustedPausedPosition = false
@@ -602,12 +615,14 @@ final class MediaManager {
         if let dur = info["duration"] as? TimeInterval, dur.isFinite, dur >= 0 {
             self.duration = dur
         }
-        let sampledAt = info["positionTimestamp"] as? Date ?? self.clock()
+        let now = clock()
+        let sampledAt = info["positionTimestamp"] as? Date ?? now
         let sampledAfterAction = sampledAt >= self.playbackSampleNotBefore
         // 先更新播放速率，位置补偿计算依赖最新速率。
         if sampledAfterAction, let rate = info["playbackRate"] as? Double, rate.isFinite, rate >= 0 {
+            lastPlaybackStateAt = now
             // 用户手动操作后的保护期内，不覆盖状态
-            if self.clock() > self.userActionDeadline {
+            if now > userActionDeadline {
                 if self.isPlaying && rate == 0 {
                     self.freezePlaybackPosition()
                 } else if !self.isPlaying && rate > 0 {
@@ -617,18 +632,25 @@ final class MediaManager {
                 self.isPlaying = rate > 0
             }
             self.playbackRate = rate
+        } else if trackChanged || info.isEmpty {
+            // 切换来源或曲目后，不让新内容继承上一首的播放态。
+            isPlaying = false
+            playbackRate = 0
+            lastPlaybackStateAt = .distantPast
+        } else {
+            expireUnconfirmedPlayback()
         }
         // 用 playerPosition 校准播放位置（每秒同步一次，防止本地计时漂移）
         // lastSyncTime 取采样时刻，补偿调度和等待另一播放器的时间。
         if let pos = info["playerPosition"] as? TimeInterval, pos.isFinite, pos >= 0 {
-            let isFresh = max(0, self.clock().timeIntervalSince(sampledAt)) <= 5
+            let isFresh = max(0, now.timeIntervalSince(sampledAt)) <= 5
             // 暂停命令保护期内的旧“播放中”快照，不能把冻结位置向前推。
             if sampledAfterAction && isFresh && (self.isPlaying || self.playbackRate == 0) {
                 self.hasAuthoritativePlaybackPosition = true
                 self.syncedElapsedTime = pos
                 self.lastSyncTime = sampledAt
                 self.elapsedTime = Self.compensatedElapsedTime(
-                    position: pos, sampledAt: sampledAt, now: self.clock(),
+                    position: pos, sampledAt: sampledAt, now: now,
                     playbackRate: self.isPlaying ? self.playbackRate : 0
                 )
                 self.hasTrustedPausedPosition = !self.isPlaying
@@ -681,6 +703,14 @@ final class MediaManager {
 
     func fetchPlaybackState() {
         fetchNowPlayingInfo()
+    }
+
+    private func clearTrackArtwork() {
+        artworkRequestID += 1
+        artworkTask?.cancel()
+        artworkTask = nil
+        nextArtworkRetry = .distantPast
+        currentArtworkData = nil
     }
 
     private func requestArtworkIfNeeded(for info: [String: Any]) {
@@ -783,6 +813,7 @@ final class MediaManager {
                 // 只接收真实回读位置；不重新取歌词或封面，不向歌词缓存写入预览值。
                 self.isPlaying = confirmation.rate > 0
                 self.playbackRate = confirmation.rate
+                self.lastPlaybackStateAt = confirmation.sampledAt
                 self.duration = confirmation.duration
                 self.syncedElapsedTime = confirmation.position
                 self.lastSyncTime = confirmation.sampledAt

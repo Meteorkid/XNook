@@ -36,7 +36,7 @@ struct NotchContentView: View {
     @State private var selectedWidget: WidgetType?
     @State private var panelLayoutStore = PanelLayoutStore()
     @State private var pluginStore: PanelPluginStore
-    @State private var showsPluginCenter = false
+    @State private var pluginSession: PanelPluginSession?
     @State private var isEditingPanelLayout = false
     @State private var editingViewportHeight: CGFloat?
     @State private var layoutEditRequest = 0
@@ -252,19 +252,17 @@ struct NotchContentView: View {
 
     private var showTicker: Bool { tickerContent != .none }
 
-    private var pluginRefreshEnabled: Bool {
+    private var panelRefreshEnabled: Bool {
         isWindowVisible && handoffContentVisible && !expandPending && !collapseAnimating
             && notchWindow?.activityState.canRefreshPlugins == true
     }
 
-    /// Ticker 是否仍在“活”的状态：暂停后的残留字幕可以静态留在原地，
-    /// 但不应该继续逐帧滚动，否则既误导状态又持续消耗 CPU。
-    private var isTickerLive: Bool {
-        // 播放已暂停：即使调度器还在收到 OCR/歌词候选，也不能继续滚动。
-        // 暂停是明确的产品状态，优先于“是否还有证据到达”。
-        if captionManager.isPlaybackPaused { return false }
-        if mediaManager.isPlaying || mediaManager.isWaitingForPreferredSource { return true }
-        return captionManager.isRunning && captionManager.lineIsFresh
+    private var collapsedMediaMotion: CollapsedMediaMotion {
+        CollapsedMediaMotion(canAnimate: panelRefreshEnabled && !isExpanded && !showContent && !shouldReduceMotion,
+                             isPlaying: mediaManager.isPlaying && !mediaManager.currentTitle.isEmpty,
+                             waitingForSource: mediaManager.isWaitingForPreferredSource,
+                             captionVisible: captionLineActive, captionFresh: captionManager.lineIsFresh,
+                             captionPaused: captionManager.isPlaybackPaused)
     }
 
     /// 收起状态总高度（含 Ticker）
@@ -424,7 +422,8 @@ struct NotchContentView: View {
     }
 
     private var islandLayout: some View {
-        ZStack(alignment: .top) {
+        let motion = collapsedMediaMotion
+        return ZStack(alignment: .top) {
             // 背景形状：macOS 26 走玻璃材质，低版本回退纯色填充
             IslandSwitchBackground(topRadius: notchTopCornerRadius, bottomRadius: notchBottomCornerRadius,
                 fillColor: switchBackgroundFill,
@@ -477,7 +476,7 @@ struct NotchContentView: View {
             ZStack(alignment: .top) {
                 CollapsedPillView(
                     isExpanded: isExpanded,
-                    isPlaying: (mediaManager.isPlaying || captionLineActive) && isWindowVisible && !isExpanded && !expandPending && !collapseAnimating && !shouldReduceMotion,
+                    isPlaying: motion.animateIndicator,
                     albumArt: mediaManager.currentArtwork,
                     albumArtData: mediaManager.currentArtworkData,
                     sourceIcon: mediaManager.sourceIcon,
@@ -504,13 +503,13 @@ struct NotchContentView: View {
 
                 // Ticker 行
                 if case .plugin(let entry) = tickerContent {
-                    Button(action: openPluginCenter) {
-                        PinnedPluginLine(entry: entry, active: pluginRefreshEnabled)
+                    Button { openPluginCenter(detail: entry.id) } label: {
+                        PinnedPluginLine(entry: entry, active: panelRefreshEnabled)
                             .frame(width: max(1, shapeWidth - 24), height: tickerLineHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint(L10n.localized(zh: "打开插件集市", en: "Open Plug-ins"))
+                    .accessibilityHint(L10n.localized(zh: "打开作品详情", en: "Open work details"))
                     .expandedPanelDebugFrame(id: "pluginLineButton")
                     .offset(y: collapsedShapeHeight + 2)
                 } else if showTicker {
@@ -519,7 +518,7 @@ struct NotchContentView: View {
                         font: .system(size: 10, weight: .medium),
                         availableWidth: shapeWidth - 28,
                         speed: tickerSpeed,
-                        isAnimated: isWindowVisible && !shouldReduceMotion && isTickerLive
+                        isAnimated: motion.scrollTicker
                     )
                     .foregroundColor(IslandStyle.tertiaryText(for: colorScheme))
                     .frame(width: shapeWidth, height: tickerLineHeight)
@@ -545,7 +544,7 @@ struct NotchContentView: View {
                 Button(L10n.quickCapture, action: openQuickCapture)
                     .disabled(!canOpenQuickAction)
             }
-            Button(L10n.pluginMarket, action: openPluginCenter)
+            Button(L10n.pluginMarket) { openPluginCenter() }
                 .disabled(!canOpenQuickAction)
             Button(L10n.preferences) {
                 openSettingsWindow()
@@ -558,13 +557,15 @@ struct NotchContentView: View {
         .preferredColorScheme(colorScheme)
     }
 
-    private var isChoosingAction: Bool { focusResources.fileDrop != nil || quickCapture.isPresented || showsPluginCenter }
+    private var isChoosingAction: Bool { focusResources.fileDrop != nil || quickCapture.isPresented || pluginSession != nil }
     private var canOpenQuickAction: Bool { !isChoosingAction && !isEditingPanelLayout && !isTaskLinksPresented }
 
-    private func openPluginCenter() {
+    private func openPluginCenter(detail: PanelPluginWorkID? = nil) {
         guard canOpenQuickAction else { return }
         if !isExpanded { expand(to: .expanded, from: .pointer) }
-        showsPluginCenter = true
+        let session = PanelPluginSession()
+        if let detail { session.openInstalledDetail(detail, in: pluginStore.library) }
+        pluginSession = session
     }
 
     private func openQuickCapture() {
@@ -576,7 +577,7 @@ struct NotchContentView: View {
     private func dismissQuickAction() {
         focusResources.cancelFileDrop()
         quickCapture.isPresented = false
-        showsPluginCenter = false
+        pluginSession = nil
     }
 
     private var islandWithQuickActions: some View {
@@ -589,8 +590,8 @@ struct NotchContentView: View {
                     FileDropChoiceView(resources: focusResources)
                 } else if quickCapture.isPresented, let taskInbox {
                     QuickCaptureView(capture: quickCapture, inbox: taskInbox, resources: focusResources)
-                } else if showsPluginCenter {
-                    StandalonePluginCenter(store: pluginStore) { showsPluginCenter = false }
+                } else if let pluginSession {
+                    StandalonePluginCenter(store: pluginStore, session: pluginSession) { self.pluginSession = nil }
                 }
             }
             .onChange(of: isChoosingAction) { _, presented in
@@ -731,7 +732,10 @@ struct NotchContentView: View {
             activityCoordinator.refreshPresentation()
         }
         .onChange(of: notesManager.isEditing) { _, _ in activityCoordinator.refreshPresentation() }
-        .onChange(of: isPanelInteractionActive) { _, _ in activityCoordinator.refreshPresentation() }
+        .onChange(of: isPanelInteractionActive) { _, _ in
+            activityCoordinator.refreshPresentation()
+            if isExpanded { scheduleExpandedAutoHide() }
+        }
         .onChange(of: isTaskLinksPresented) { _, _ in activityCoordinator.refreshPresentation() }
         .onChange(of: isEditingPanelLayout) { _, _ in activityCoordinator.refreshPresentation() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
@@ -1655,8 +1659,9 @@ struct NotchContentView: View {
             onMediaWindowSizeChanged: { scheduleExpandedWindowResize() },
             onQuickCapture: taskInbox == nil ? nil : openQuickCapture,
             plugins: pluginStore,
-            refreshPlugins: pluginRefreshEnabled && isExpanded && showContent,
-            onOpenPlugins: openPluginCenter
+            refreshPlugins: panelRefreshEnabled && isExpanded && showContent,
+            onOpenPlugins: { openPluginCenter(detail: $0) },
+            allowsTrayPin: isExpanded && !collapseAnimating
         )
         .environment(\.mediaSeekInteractionEnabled,
             expandedContentOnly || (isExpanded && showContent && isWindowVisible && !isEditingPanelLayout))

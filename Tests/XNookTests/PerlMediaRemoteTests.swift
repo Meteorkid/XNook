@@ -50,6 +50,23 @@ final class PerlMediaRemoteTests: XCTestCase {
         XCTAssertNil(source?.scriptingApp, "B 站无脚本词典，控制应走系统命令")
     }
 
+    func testPlaybackFlagAndRateAreReconciledBeforePublishingTheSnapshot() throws {
+        let samples: [(String, Double?)] = [
+            (#"{"isPlaying":false,"playbackRate":1}"#, 0),
+            (#"{"isPlaying":0}"#, 0),
+            (#"{"isPlaying":true}"#, 1),
+            (#"{"isPlaying":true,"playbackRate":1.5}"#, 1.5),
+            (#"{"isPlaying":true,"playbackRate":0}"#, 0),
+            (#"{"playbackRate":0.5}"#, 0.5),
+            (#"{}"#, nil)
+        ]
+        for (json, expected) in samples {
+            let track = try JSONDecoder().decode(PerlTrackPayload.self, from: Data(json.utf8))
+            let info = MediaRemoteBridge.normalizePerl(track)
+            XCTAssertEqual(info["playbackRate"] as? Double, expected, json)
+        }
+    }
+
     func testElapsedTimeCompensatesForSampleAge() throws {
         let json = """
         {"type":"data","payload":{"title":"t","isPlaying":true,"playbackRate":2,

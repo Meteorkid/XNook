@@ -1,8 +1,14 @@
 # XNook 插件生态对标「小棠岛仔」差距表
 
-> 核对日期：2026-12-20（在前序 2026-12-17 调研基础上实测刷新远程基线）。
+> 下方差距表保留 2026-12-20 的历史分析。版本、目录数量、缺口与验收条件均以当时为准。
 
-**参考基线与证据口径**
+## macOS 后续进展（未发布）
+
+参考岛仔的[上架与更新排序、多词搜索](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/CHANGELOG.md#L242-L262)和[撤回与下架处理](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/spike/market_state.rs#L117-L147)，XNook 在插件集市增加了可选的[签名目录订阅](plugin-catalog-format.md)。主应用仅在用户订阅或手动刷新时通过 HTTPS 获取目录，声明式插件仍离线运行。尚未搭建官方目录服务。
+
+对照 [Sapphire 的常驻活动](https://github.com/cshariq/Sapphire)、[Boring Notch 的文件托盘](https://github.com/TheBoredTeam/boring.notch)和[岛仔的置物架固定展开](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/CHANGELOG.md#L344)，XNook 做了两处 macOS 适配。点概览卡片或常驻摘要可直达作品详情。文件托盘详情页新增图钉，可让托盘本次保持展开，离开详情页后恢复自动收起。操作步骤见[原生插件](native-plugins.md)。
+
+## 2026-12-20 参考基线与证据口径
 
 - **岛仔主仓 `Renly1994/xiaotang-daozai`（直接观察）**：最新正式版 `v0.6.78`（2026-12-19 发布，新增底栏停靠/设置搜索跳项/随鼠标换屏/触屏滑动与独立时区时钟）；main 最新提交 `dc6705f`（2026-12-19，修复关闭动画时亮光断言及插件回执测试读取竞争）。
 - **岛仔插件仓 `Renly1994/xiaotang-daozai-plugins`（直接观察）**：main 最新提交 `883f7b7`（2026-12-19）；当日实读 Gitee `stable/catalog.json`（blob `95e2bcecf70984621065b6f004c1c8a3354fc79d`，54,792 字节，`format: 1`），按 ID 去重共 **86 项**（较 2026-12-15 的 65 项增长 21 项），**9 项带官方标记**，最近更新日 `2026-12-19`，当前 `revoked` 数量为 0。分类分布：`status` 66（官方 6）、`appearance` 13、`pages` 2（官方 2）、`quota` 2、`wireless` 1（官方 1）、`mail` 1、`calendar` 1。目录字段：`author`、`id`、`name`、`owner`、`presentation`（`author_avatar`、`description`、`maintainer`、`updated_on`）、`sha256`、`size`、`version`。
@@ -10,9 +16,9 @@
 - **XNook 基线（代码核验）**：`origin/main` `0ac3b74`（`VERSION` `1.6.4`，`v1.6.4` 标签 `caa6153`）；本轮 worktree `codex/plugin-community-20261217`（未提交，含第三阶段 P0 实现与 2026-12-20 审校修复）。本机 `/Applications/X Nook.app` 仍为 `1.6.2`（`424861e` 候选版）。
 - 未运行 Windows 岛仔客户端，以上岛仔结论均来自公开源码、发布说明与正式目录 API，属于直接观察；XNook 行为均来自代码与隔离测试验证。
 
-## 差距表
+## 2026-12-20 差距表
 
-| 岛仔的用户操作与证据 | XNook 实际现状 | 缺口 | 收益与成本 | 实现顺序 | 验收条件 |
+| 岛仔的用户操作与证据 | XNook 当时的实现 | 缺口 | 收益与成本 | 实现顺序 | 验收条件 |
 | --- | --- | --- | --- | --- | --- |
 | **作品标识与同类并存**：目录 86 项按唯一 ID 区分，多作者可发布同类卡片（`status` 66 项） | `PanelPluginKind`（渲染类型）与 `PanelPluginWorkID`（作品 ID）已彻底拆分；支持最多 60 个作品并存，个人与多个作者倒计时互不覆盖；`nativePlugins.v1` 自动迁移并保留 `nativePlugins.v1.backup` | 无核心缺口；后续如扩类型继续沿用此模型 | 收益高 / 成本已完成 | 已完成（P0-1） | 个人倒计时 + 两位作者倒计时并存、各自编辑/停用/常驻/移除互不干扰；v1 迁移零丢失；损坏/未来版本保留原值并正确区分 `.unreadable`/`.newerVersion` |
 | **声明式文件、本地导入与更新回退**：支持本地包校验 `size`/`sha256`，升级保留设置、失败留旧包 | 已实现 `.xnook-plugin.json`（`formatVersion: 1`，16 KB 上限，严格键集与布尔类型防误判）；支持「导入…」与拖入集市窗口预览、幂等重装、冲突拒绝、版本更新、新增能力与来源变化高亮（本地更新示例会降级为「本地导入」）、一级回退（连来源徽章一起恢复） | 无远程 `sha256` 校验、无多级历史或远程撤回 | 收益高 / 成本已完成 | 已完成（P0-2） | 预览不写盘、取消无副作用；更新保留本机配置和显示位置；回退恢复旧清单和原来源；宿主版本高于当前仅拦新导入而不锁死已存内置库 |

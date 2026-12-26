@@ -66,7 +66,7 @@ final class PanelPluginNativeTests: XCTestCase {
                     self.settle(host)
 
                     // 详情页（未添加）。
-                    session.openDetail(.builtinWorldClock)
+                    session.openDetail(.builtinWorldClock, in: store.library)
                     self.settle(host)
                     try self.assertDetail(record, installed: false)
                     try self.capture(host, "detail-clock-" + suffix)
@@ -250,7 +250,7 @@ final class PanelPluginNativeTests: XCTestCase {
                 XCTAssertNotNil(session.statusMessage)
 
                 // 详情页：已安装状态 + 可回退。
-                session.openDetail(id)
+                session.openDetail(id, in: store.library)
                 self.settle(host)
                 try self.assertDetail(record, installed: true)
                 try self.capture(host, "detail-installed-" + suffix)
@@ -303,6 +303,65 @@ final class PanelPluginNativeTests: XCTestCase {
         }
     }
 
+    func testCommunitySubscriptionAndUpdateFitInNativeMarketplace() async throws {
+        try requireRendering()
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        for (lang, scheme) in [("zh", ColorScheme.dark), ("en", .light)] {
+            let f = try CommunityFixture()
+            defer { f.finish() }
+            let session = f.session
+            session.tab = .community
+            var arguments = original
+            arguments["appLanguage"] = lang
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            let center = PanelPluginCenter(store: f.store, session: session) {
+                HStack {
+                    Label(L10n.pluginMarket, systemImage: "puzzlepiece.extension").font(.headline)
+                    Spacer()
+                    Image(systemName: "xmark")
+                }.padding(.horizontal, 16).frame(height: 48)
+            }
+            try render(center, scheme: scheme, width: 520, height: 440) { host, record in
+                try self.assertRows(record, ids: self.sampleIDs)
+                try self.capture(host, "community-samples-" + lang)
+                session.showingSubscription = true
+                self.settle(host)
+                let form = try XCTUnwrap(record.frames["pluginSourceForm"])
+                let surface = try XCTUnwrap(record.frames["pluginCenter"])
+                XCTAssertTrue(surface.insetBy(dx: -1, dy: -1).contains(form))
+                try self.capture(host, "community-source-" + lang)
+                session.showingSubscription = false
+            }
+            let v1 = f.work(), v2 = f.work(1), clock = f.work(clock: true)
+            try await f.publish(1, [v1])
+            f.install(v1)
+            try await f.publish(2, [v2, clock])
+            session.statusMessage = nil
+            try render(center, scheme: scheme, width: 520, height: 440) { host, record in
+                try self.assertRows(record, ids: [clock.id, v1.id])
+                let bar = try XCTUnwrap(record.frames["pluginCommunityBar"])
+                let viewport = try XCTUnwrap(record.frames["pluginList"])
+                XCTAssertLessThanOrEqual(bar.maxY, viewport.minY)
+                XCTAssertLessThanOrEqual(bar.width, viewport.width + 1)
+                try self.capture(host, "community-catalog-" + lang)
+                session.openDetail(v1.id, in: f.store.library)
+                self.settle(host)
+                try self.assertDetail(record, installed: true)
+                try self.capture(host, "community-detail-" + lang)
+                session.previewSubscription(v2, library: f.store.library)
+                self.settle(host)
+                try self.assertImportPreview(record)
+                try self.capture(host, "community-update-" + lang)
+                session.cancelImport()
+                session.showingSubscription = true
+                self.settle(host)
+                XCTAssertNotNil(record.frames["pluginSourceForm"])
+                try self.capture(host, "community-manage-" + lang)
+            }
+        }
+    }
+
     func testBothCardsAndPinnedLinesFitNarrowWidths() throws {
         try requireRendering()
         let entries: [InstalledPanelPlugin] = [
@@ -312,7 +371,7 @@ final class PanelPluginNativeTests: XCTestCase {
         ]
         for width: CGFloat in [144, 304, 520, 540, 784] {
             let height = PanelPluginStrip.height(count: entries.count, width: width)
-            let strip = PanelPluginStrip(items: entries, width: width, active: false, open: {})
+            let strip = PanelPluginStrip(items: entries, width: width, active: false, open: { _ in })
             try render(strip, scheme: .dark, width: width, height: height) { host, record in
                 let clock = try XCTUnwrap(record.frames["pluginOverview-xnook.world-clock"])
                 let countdown = try XCTUnwrap(record.frames["pluginOverview-xnook.countdown"])
@@ -369,7 +428,7 @@ final class PanelPluginNativeTests: XCTestCase {
                 let height = PanelPluginStrip.height(count: count, width: width)
                 XCTAssertEqual(height, layout.height)
                 let items = Array(entries.prefix(count))
-                let strip = PanelPluginStrip(items: items, width: width, active: false, open: {})
+                let strip = PanelPluginStrip(items: items, width: width, active: false, open: { _ in })
                 try render(strip, scheme: .dark, width: width, height: height) { host, record in
                     let surface = try XCTUnwrap(record.frames["pluginStrip"])
                     XCTAssertEqual(surface.width, width, accuracy: 0.6)

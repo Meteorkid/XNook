@@ -104,8 +104,13 @@ enum MediaRemoteBridge {
         if let duration = track.durationMicros, duration >= 0 {
             info["duration"] = duration / 1_000_000
         }
-        if let rate = track.playbackRate, rate >= 0 {
+        // 暂停时部分播放器仍保留旧倍速，另一些只发送播放标记。
+        if track.isPlaying == false {
+            info["playbackRate"] = 0.0
+        } else if let rate = track.playbackRate, rate.isFinite, rate >= 0 {
             info["playbackRate"] = rate
+        } else if track.isPlaying == true && track.playbackRate == nil {
+            info["playbackRate"] = 1.0
         }
         if let position = track.elapsedTime(at: now) {
             info["playerPosition"] = position

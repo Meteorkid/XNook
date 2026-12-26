@@ -57,7 +57,8 @@ struct ExpandedPanelView: View {
     var onQuickCapture: (() -> Void)? = nil
     var plugins: PanelPluginStore? = nil
     var refreshPlugins = false
-    var onOpenPlugins: () -> Void = {}
+    var onOpenPlugins: (PanelPluginWorkID) -> Void = { _ in }
+    var allowsTrayPin = true
     @State private var showsFallbackInbox = false
     @State private var layoutEditor = PanelLayoutEditingSession()
     @State private var layoutSelection: PanelModuleID = .media
@@ -771,7 +772,9 @@ struct ExpandedPanelView: View {
             NotesWidgetView(notesManager: notesManager, isDetail: isDetail, onShowAll: { select(.notes) }, onInteractionChanged: { reportModuleInteraction(.notes, active: $0) })
         case .tray:
             TrayWidgetView(trayManager: trayManager, isDetail: isDetail, onShowAll: { select(.tray) },
-                           onFileDrop: focusResources?.handleFileDrop)
+                           onFileDrop: focusResources?.handleFileDrop,
+                           onInteractionChanged: allowsTrayPin && isDetail
+                               ? { reportModuleInteraction(.tray, active: $0) } : nil)
         }
     }
     private func beginLayoutEditing() {
@@ -811,6 +814,7 @@ struct ExpandedPanelView: View {
     }
     private func reportInteractions() {
         onInteractionChanged(layoutEditor.isEditing || confirmsLayoutRecovery || showsFallbackInbox || showsLayoutLibrary
+            || (selectedWidget == .tray && interactingModules.contains(.tray))
             || !interactingModules.intersection(visibleModuleIDs).isEmpty)
     }
 

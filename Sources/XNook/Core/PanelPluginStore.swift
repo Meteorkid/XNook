@@ -55,6 +55,8 @@ struct InstalledPanelPlugin: Equatable, Codable, Identifiable {
     var rollbackManifest: PanelPluginManifest?
     /// 上一次更新前的来源标记；本地文件更新示例作品时用于回退恢复原徽章。
     var rollbackOrigin: PanelPluginOrigin?
+    /// 只标记已校验的同源撤回，不改写用户的配置和概览偏好。
+    var withdrawn: Bool?
 
     init(manifest: PanelPluginManifest, configuration: PanelPluginConfiguration,
          enabled: Bool = true, inOverview: Bool = false, origin: PanelPluginOrigin = .imported,
@@ -68,6 +70,8 @@ struct InstalledPanelPlugin: Equatable, Codable, Identifiable {
         self.installedAt = installedAt
         self.rollbackManifest = rollbackManifest
         self.rollbackOrigin = rollbackOrigin
+        // 安装时预留撤回字段。撤回时 enabled 和 withdrawn 互换布尔值，满库也无需额外空间。
+        if origin.isCommunity { self.withdrawn = false }
     }
 
     var id: PanelPluginWorkID { manifest.id }
@@ -138,6 +142,9 @@ struct PanelPluginLibrary: Equatable, Codable {
               Set(installed.map(\.id)).count == installed.count,
               pinnedID == nil || pinned != nil else { throw PanelPluginError.unreadable }
         for entry in installed {
+            if entry.withdrawn == true {
+                guard case .community = entry.origin, !entry.enabled else { throw PanelPluginError.unreadable }
+            }
             guard entry.configuration.kind == entry.manifest.kind else { throw PanelPluginError.unreadable }
             try Self.validateManifest(entry.manifest, origin: entry.origin,
                                       checkHostVersion: false, throwing: .unreadable)
@@ -222,6 +229,7 @@ struct PanelPluginLibrary: Equatable, Codable {
             let existing = installed[i]
             guard existing.origin != .builtin else { throw PanelPluginError.invalidManifest }
             if let incomingOrigin, incomingOrigin == .builtin { throw PanelPluginError.invalidManifest }
+            if case .community = incomingOrigin, incomingOrigin != existing.origin { throw PanelPluginError.changed }
             if existing.manifest == manifest { return }
             guard manifest.kind == existing.kind else { throw PanelPluginError.typeMismatch }
             guard manifest.version > existing.version else {
@@ -229,14 +237,15 @@ struct PanelPluginLibrary: Equatable, Codable {
                                                        incoming: manifest.version.description)
             }
             // 本地配置保持不变；仅切换清单（及来源徽章）并记录一级回退快照。
-            installed[i].rollbackManifest = existing.manifest
+            installed[i].rollbackManifest = existing.withdrawn == true ? nil : existing.manifest
             if let incomingOrigin, incomingOrigin != existing.origin {
-                installed[i].rollbackOrigin = existing.origin
+                installed[i].rollbackOrigin = existing.withdrawn == true ? nil : existing.origin
                 installed[i].origin = incomingOrigin
             } else {
                 installed[i].rollbackOrigin = nil
             }
             installed[i].manifest = manifest
+            installed[i].withdrawn = installed[i].origin.isCommunity ? false : nil
         case .rollback(let id):
             let i = try index(id)
             guard let previous = installed[i].rollbackManifest else { throw PanelPluginError.noRollback }
@@ -244,10 +253,12 @@ struct PanelPluginLibrary: Equatable, Codable {
             if let previousOrigin = installed[i].rollbackOrigin {
                 installed[i].origin = previousOrigin
             }
+            installed[i].withdrawn = installed[i].origin.isCommunity ? false : nil
             installed[i].rollbackManifest = nil
             installed[i].rollbackOrigin = nil
         case .enable(let id, let value):
             let i = try index(id)
+            if value && installed[i].withdrawn == true { throw PanelPluginError.withdrawn }
             installed[i].enabled = value
             if !value && pinnedID == id { pinnedID = nil }
         case .overview(let id, let value):
@@ -262,6 +273,23 @@ struct PanelPluginLibrary: Equatable, Codable {
             let i = try index(id)
             installed.remove(at: i)
             if pinnedID == id { pinnedID = nil }
+        }
+    }
+
+    mutating func applyWithdrawals(_ policy: PluginCommunityCatalog.WithdrawalPolicy) {
+        let origin = PanelPluginOrigin.community(policy.publisher)
+        for i in installed.indices {
+            let entry = installed[i]
+            if entry.origin == origin && policy.releases.contains(.init(id: entry.id, version: entry.version)) {
+                installed[i].enabled = false
+                installed[i].withdrawn = true
+                if pinnedID == entry.id { pinnedID = nil }
+            }
+            if let previous = entry.rollbackManifest, (entry.rollbackOrigin ?? entry.origin) == origin,
+               policy.releases.contains(.init(id: entry.id, version: previous.version)) {
+                installed[i].rollbackManifest = nil
+                installed[i].rollbackOrigin = nil
+            }
         }
     }
 }
@@ -279,6 +307,8 @@ final class PanelPluginStore {
 
     private let defaults: UserDefaults
     @ObservationIgnored private var lastRead: Data?
+    @ObservationIgnored private var lastSubscription: Data?
+    @ObservationIgnored private var needsWithdrawalSave = false
     @ObservationIgnored private var lastFailed: (key: String, data: Data?)?
     @ObservationIgnored private var isMigrating = false
     private(set) var library = PanelPluginLibrary()
@@ -298,8 +328,9 @@ final class PanelPluginStore {
     func reload() {
         guard !isMigrating else { return }
         if let stored = defaults.object(forKey: Self.storageKey) {
+            let subscription = defaults.data(forKey: PluginCommunityCatalog.WithdrawalPolicy.storageKey)
             if let data = stored as? Data {
-                if data == lastRead, loadError == nil { return }
+                if data == lastRead, subscription == lastSubscription, loadError == nil { return }
                 if let lastFailed, lastFailed.key == Self.storageKey, lastFailed.data == data, loadError != nil {
                     return
                 }
@@ -318,8 +349,15 @@ final class PanelPluginStore {
                 fail(.unreadable, key: Self.storageKey, data: data)
                 return
             }
-            library = decoded
+            // 订阅和插件库分两次落盘。写第二项失败时，各窗口和重新启动后都先按撤回名单显示。
+            var effective = decoded
+            if let subscription, let policy = PluginCommunityCatalog.WithdrawalPolicy.read(subscription) {
+                effective.applyWithdrawals(policy)
+            }
+            needsWithdrawalSave = effective != decoded
+            lastSubscription = subscription
             lastRead = data
+            library = effective
             lastFailed = nil
             loadError = nil
             return
@@ -335,12 +373,16 @@ final class PanelPluginStore {
         guard lastRead != nil || loadError != nil else { return }
         library = PanelPluginLibrary()
         lastRead = nil
+        lastSubscription = nil
+        needsWithdrawalSave = false
         lastFailed = nil
         loadError = nil
     }
 
     private func fail(_ error: PanelPluginError, key: String? = nil, data: Data? = nil) {
         lastRead = nil
+        lastSubscription = nil
+        needsWithdrawalSave = false
         lastFailed = key.map { (key: $0, data: data) }
         library = PanelPluginLibrary()
         loadError = error
@@ -436,8 +478,18 @@ final class PanelPluginStore {
         guard original == library else { throw PanelPluginError.changed }
         var next = library
         try next.apply(change, now: now)
-        try next.validate()
         guard next != library else { return }
+        try save(next)
+    }
+
+    func persistWithdrawals() throws {
+        reload()
+        if let loadError { throw loadError }
+        if needsWithdrawalSave { try save(library) }
+    }
+
+    private func save(_ next: PanelPluginLibrary) throws {
+        try next.validate()
         if next.installed.isEmpty {
             defaults.removeObject(forKey: Self.storageKey)
         } else {
@@ -446,7 +498,7 @@ final class PanelPluginStore {
             defaults.set(bytes, forKey: Self.storageKey)
         }
         reload()
-        guard library == next, loadError == nil else { throw PanelPluginError.writeFailed }
+        guard library == next, loadError == nil, !needsWithdrawalSave else { throw PanelPluginError.writeFailed }
     }
 }
 
@@ -469,6 +521,7 @@ enum IslandTickerContent: Equatable {
 }
 
 enum PanelPluginError: LocalizedError, Equatable {
+    case withdrawn
     case invalidTitle, invalidDate, pastDeadline, sameCity, invalidCity, disabled, changed
     case unreadable, newerVersion, writeFailed, limitReached, storageLimitReached
     case typeMismatch, invalidManifest, noRollback, alreadyInstalled
@@ -476,6 +529,7 @@ enum PanelPluginError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
+        case .withdrawn: return L10n.localized(zh: "该版本已撤回，请更新或移除。", en: "This version was withdrawn. Update or remove it.")
         case .invalidTitle: return L10n.localized(zh: "请填写 1–40 字的项目名，不要换行。", en: "Enter a project name of 1–40 characters without line breaks.")
         case .invalidDate: return L10n.localized(zh: "请检查截止时间。", en: "Check the deadline.")
         case .pastDeadline: return L10n.localized(zh: "请选择未来的截止时间。", en: "Choose a future deadline.")

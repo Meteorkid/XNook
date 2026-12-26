@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.7"><img src="https://img.shields.io/badge/macOS-1.6.7%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.7 Latest"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.8"><img src="https://img.shields.io/badge/macOS-1.6.8%20Latest-111111?logo=apple&logoColor=white" alt="macOS 1.6.8 Latest"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20Pre--release-0ea5e9?logo=windows&logoColor=white" alt="Windows 0.5.1 Pre-release"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B%20%7C%20Windows%2010%201809%2B-4b5563" alt="Platform requirements">
   <img src="https://img.shields.io/badge/license-source--available%20%C2%B7%20non--commercial-7c3aed" alt="Source-available, non-commercial">
@@ -53,13 +53,13 @@ The project has two native clients rather than one port. macOS is built with Swi
 
 ## Downloads
 
-**macOS 1.6.7** adds optional subscriptions to signed plug-in catalogs. Open a pinned work directly, keep the file shelf open while sorting files, and pause music without leaving the audio bars or GIF running. [Release notes](docs/releases/1.6.7.md) · [Checksum](docs/releases/SHA256SUMS-1.6.7.txt)
+**macOS 1.6.8** adds six official plug-ins to Discover. Add World Clock, Project Countdown, CPU, memory, battery or network speed to Overview with one click. The official catalog works offline. [Release notes](docs/releases/1.6.8.md) · [Checksum](docs/releases/SHA256SUMS-1.6.8.txt)
 
 The macOS download is for Apple Silicon. It is locally self-signed and has not been notarized by Apple.
 
 | Platform | Version | Installer | Size | Status | Requirements |
 |---|---|---|---|---|---|
-| macOS | 1.6.7 | [XNook-1.6.7.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.7/XNook-1.6.7.dmg) | 7.4 MiB | Latest | macOS 14.0 or later |
+| macOS | 1.6.8 | [XNook-1.6.8.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.8/XNook-1.6.8.dmg) | 7.5 MiB | Latest | macOS 14.0 or later |
 | Windows | 0.5.1 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) | 4.2 MiB | Pre-release | Windows 10 1809+ x64, WebView2 |
 
 The Windows 0.5.1 installer is signed with a local self-signed certificate, not a commercial code-signing certificate. Windows SmartScreen may show an “Unknown publisher” warning. Verify the SHA-256 before running it.
@@ -68,7 +68,7 @@ The Windows 0.5.1 installer is signed with a local self-signed certificate, not 
 <summary>Verify downloads</summary>
 
 ```text
-0000a87547f0af397f6123f753c57b4c4cd56117535c1bde8efcb64e9e426ffb  XNook-1.6.7.dmg
+4efc1ee33d2c339a410ceb95529fc6092265c5be9a02a0c21c932bed62e11543  XNook-1.6.8.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
@@ -108,6 +108,12 @@ The note editor is also the context store for NookFlow: a task can keep a snapsh
 
 Drag files onto the panel and they stay as references, not copies. Each item can be opened, revealed in the file manager, copied as a path or dragged into another app. Missing files and unreadable paths are reported per item and do not block the rest of the shelf. On macOS the references use security-scoped bookmarks; on Windows they are absolute paths. Removing an item never deletes the original file.
 
+### Official plug-ins on macOS
+
+Open **Settings → Display → Plug-ins → Add & Manage** to preview a plug-in or add it directly to Overview. Under **Added**, you can pin one work to the collapsed island, disable it or remove it. Lyrics, captions and alerts take priority over the pinned line.
+
+System readings stay on your Mac. Visible cards share samples, and sampling stops when the last view of a metric disappears. Community subscriptions and local imports remain available. [Plug-in guide](docs/native-plugins.md)
+
 ### NookFlow
 
 NookFlow is the focus layer that ties the other tools together. Start a task manually or from a calendar event, link a note and any shelf files, set a planned end time, and finish it when done. The current task appears in the canvas and collapsed pill; after finishing, the session moves to history with its real start/end time and resource snapshots.
@@ -140,7 +146,7 @@ Both clients use the same server-backed license model: a new device can start a 
 
 ## Platform comparison
 
-| Capability | macOS 1.6.7 | Windows 0.5.1 |
+| Capability | macOS 1.6.8 | Windows 0.5.1 |
 |---|---|---|
 | Runtime | Swift, SwiftUI + AppKit, native `NSPanel` | Tauri 2, Rust, TypeScript + WebView2 |
 | Top-edge surface | Notch-aware panel, joins all Spaces/fullscreen | Transparent Win32 window, Acrylic or solid/light background |
@@ -159,7 +165,7 @@ Both clients use the same server-backed license model: a new device can start a 
 
 ### macOS
 
-1. Download `XNook-1.6.7.dmg` and open it.
+1. Download `XNook-1.6.8.dmg` and open it.
 2. Drag `X Nook.app` into `/Applications`.
 3. Launch it from Applications. Grant Calendar, Automation, Screen Recording or Speech Recognition only when the corresponding feature asks for them.
 4. If macOS blocks the first launch, open **System Settings → Privacy & Security** and use **Open Anyway** for `X Nook.app`.
@@ -265,7 +271,7 @@ Both clients keep platform-specific state. They do not share a database or silen
 
 ## Release naming
 
-- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.7**, tag `v1.6.7`.
+- macOS: title `XNook macOS <version>`, tag `v<version>` — currently **XNook macOS 1.6.8**, tag `v1.6.8`.
 - Windows: title `XNook Windows <version>`, tag `windows-v<version>` — currently **XNook Windows 0.5.1**, tag `windows-v0.5.1`.
 
 Platform and version are explicit in every current release title; historical macOS releases are normalized to the same `XNook macOS <version>` pattern. The tag scheme stays stable because download URLs and update checks point at it.

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.6"><img src="https://img.shields.io/badge/macOS-1.6.6%20%E6%9C%80%E6%96%B0%E7%89%88-111111?logo=apple&logoColor=white" alt="macOS 1.6.6 最新版"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v1.6.7"><img src="https://img.shields.io/badge/macOS-1.6.7%20%E6%9C%80%E6%96%B0%E7%89%88-111111?logo=apple&logoColor=white" alt="macOS 1.6.7 最新版"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20%E9%A2%84%E5%8F%91%E5%B8%83-0ea5e9?logo=windows&logoColor=white" alt="Windows 0.5.1 预发布"></a>
   <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%2014%2B%20%7C%20Windows%2010%201809%2B-4b5563" alt="平台要求">
   <img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-%E6%BA%90%E7%A0%81%E5%8F%AF%E7%94%A8%20%C2%B7%20%E9%9D%9E%E5%95%86%E4%B8%9A-7c3aed" alt="源码可用，非商业许可">
@@ -53,13 +53,13 @@ XNook 把一小块始终可用的区域留在屏幕顶端。它不是点一下�
 
 ## 下载
 
-**macOS 1.6.6** 将 `monthly` 授权状态标题更新为「已激活 · 限时授权」，兼容官网后台发放的 7 天 / 14 天限时体验激活码（具体到期时间仍由摘要精确展示）。[完整更新说明](docs/releases/1.6.6.md) · [校验文件](docs/releases/SHA256SUMS-1.6.6.txt)
+**macOS 1.6.7** 新增可选的插件社区订阅，支持从常驻小岛直达作品、临时固定文件托盘，并修复音乐暂停后音柱和 GIF 仍在动的问题。[完整更新说明](docs/releases/1.6.7.md) · [校验文件](docs/releases/SHA256SUMS-1.6.7.txt)
 
 macOS 安装包适用于 Apple Silicon，使用本地自签名，尚未经过 Apple 公证。
 
 | 平台 | 版本 | 安装包 | 大小 | 状态 | 系统要求 |
 |---|---|---|---|---|---|
-| macOS | 1.6.6 | [XNook-1.6.6.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.6/XNook-1.6.6.dmg) | 7.2 MiB | 最新版 | macOS 14.0 或更高 |
+| macOS | 1.6.7 | [XNook-1.6.7.dmg](https://github.com/Meteorkid/XNook/releases/download/v1.6.7/XNook-1.6.7.dmg) | 7.4 MiB | 最新版 | macOS 14.0 或更高 |
 | Windows | 0.5.1 | [XNook_0.5.1_x64-setup.exe](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) | 4.2 MiB | 预发布 | Windows 10 1809+ x64、WebView2 |
 
 Windows 0.5.1 安装包目前使用本地自签名证书，不是正式商业代码签名。Windows SmartScreen 可能提示“未知发布者”；请先核对 SHA-256，再决定是否运行。
@@ -68,7 +68,7 @@ Windows 0.5.1 安装包目前使用本地自签名证书，不是正式商业代
 <summary>校验下载</summary>
 
 ```text
-053fc8e06d9901b87000e718d6b7900dbd22c909e1d26e9cb66d2044a1bde279  XNook-1.6.6.dmg
+0000a87547f0af397f6123f753c57b4c4cd56117535c1bde8efcb64e9e426ffb  XNook-1.6.7.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
@@ -140,7 +140,7 @@ Claude Code 完成提示在 macOS 走 Unix socket，在 Windows 走 `127.0.0.1` 
 
 ## 平台对比
 
-| 能力 | macOS 1.6.6 | Windows 0.5.1 |
+| 能力 | macOS 1.6.7 | Windows 0.5.1 |
 |---|---|---|
 | 运行时 | Swift、SwiftUI + AppKit、原生 `NSPanel` | Tauri 2、Rust、TypeScript + WebView2 |
 | 顶部表面 | 刘海感知面板，加入所有 Space/全屏空间 | 透明 Win32 窗口，支持 Acrylic 或纯色/浅色背景 |
@@ -159,7 +159,7 @@ Claude Code 完成提示在 macOS 走 Unix socket，在 Windows 走 `127.0.0.1` 
 
 ### macOS
 
-1. 下载 `XNook-1.6.6.dmg` 并打开。
+1. 下载 `XNook-1.6.7.dmg` 并打开。
 2. 把 `X Nook.app` 拖进 `/Applications`。
 3. 从“应用程序”启动。日历、自动化、屏幕录制或语音识别权限只在对应功能需要时申请。
 4. 如果 macOS 阻止首次启动，打开 **系统设置 → 隐私与安全性**，对 `X Nook.app` 选择 **仍要打开**。
@@ -265,7 +265,7 @@ Windows 客户端刻意使用平台栈：顶部表面用 Win32 窗口样式，�
 
 ## 版本命名
 
-- macOS：标题 `XNook macOS <版本>`，标签 `v<版本>`——当前为 **XNook macOS 1.6.6**，标签 `v1.6.6`。
+- macOS：标题 `XNook macOS <版本>`，标签 `v<版本>`——当前为 **XNook macOS 1.6.7**，标签 `v1.6.7`。
 - Windows：标题 `XNook Windows <版本>`，标签 `windows-v<版本>`——当前为 **XNook Windows 0.5.1**，标签 `windows-v0.5.1`。
 
 所有当前 Release 标题都同时写明平台和版本；历史 macOS Release 也已统一为 `XNook macOS <版本>` 格式。标签方案保持不变，因为下载链接和更新检查都指向它。

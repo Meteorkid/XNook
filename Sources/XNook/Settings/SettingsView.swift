@@ -723,8 +723,8 @@ struct SettingsView: View {
             section(L10n.sectionWidgets) {
                 card {
                     settingRow(L10n.pluginMarket, id: "panelPlugins",
-                               description: L10n.localized(zh: "管理内置、示例和本地导入的插件作品，按需放在概览或收起的小岛上。",
-                                                           en: "Manage built-in, sample, and imported works and choose where they appear.")) {
+                               description: L10n.localized(zh: "添加时钟、倒计时或系统状态卡片，管理社区订阅和常驻小岛。",
+                                                           en: "Add clocks, countdowns or system metrics. Manage subscriptions and pinned works.")) {
                         Button { showsPlugins = true } label: {
                             Label(L10n.localized(zh: "添加与管理…", en: "Add & Manage…"), systemImage: "puzzlepiece.extension")
                         }

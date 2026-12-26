@@ -2,6 +2,14 @@
 
 > 下方差距表保留 2026-12-20 的历史分析。版本、目录数量、缺口与验收条件均以当时为准。
 
+## 官方目录与系统状态（本地实现）
+
+参考[岛仔插件仓](https://github.com/Renly1994/xiaotang-daozai-plugins)区分官方作品与社区作品的做法，XNook 在「发现」首屏列出双城时钟、项目倒计时、CPU 占用、内存、电池和网速。六款插件随应用离线分发。[`OfficialPlugins.json`](../Sources/XNook/Resources/OfficialPlugins.json) 指定顺序，主应用对照内置登记表核对全部 ID。点名称可先预览，点「添加」直接启用并显示在概览，常驻由用户另行选择。
+
+参考 [Stats](https://github.com/exelban/stats) 按需启用监测模块的做法，四款系统状态插件只在详情预览、概览或常驻摘要需要时读取本机指标。浏览目录不启动采样，多个位置共用读数。采样间隔、估算方法和网卡范围见[系统状态如何采样](native-plugins.md#系统状态如何采样)。
+
+官方目录未开放托管或投稿。社区目录仍由各维护者审核、签名和托管，验签不会授予官方身份。模板创作、本地导入和社区作品仍只支持双城时钟与项目倒计时。取消订阅保留已添加的作品和设置，停止接收该来源的更新与撤回信息。
+
 ## macOS 1.6.7 进展
 
 参考岛仔的[上架与更新排序、多词搜索](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/CHANGELOG.md#L242-L262)和[撤回与下架处理](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/spike/market_state.rs#L117-L147)，XNook 在插件集市增加了可选的[签名目录订阅](plugin-catalog-format.md)。主应用仅在用户订阅或手动刷新时通过 HTTPS 获取目录，声明式插件仍离线运行。尚未搭建官方目录服务。

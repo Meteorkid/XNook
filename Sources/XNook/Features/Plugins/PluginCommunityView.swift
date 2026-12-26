@@ -59,7 +59,7 @@ struct PluginCommunityBar: View {
                     .disabled(feed.busy)
                     .accessibilityIdentifier("pluginCommunityRefresh")
                 } else {
-                    Label(L10n.localized(zh: "未订阅 · 以下为随应用附带的示例", en: "No subscription · Bundled examples"),
+                    Label(L10n.localized(zh: "未订阅 · 以下为示例，官方插件见「发现」", en: "Bundled samples · Official plug-ins are in Discover"),
                           systemImage: "shippingbox")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)

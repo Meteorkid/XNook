@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "works": [
+    {
+      "id": "xnook.world-clock",
+      "subtitle": "两座城市的时间与时差",
+      "subtitleEN": "Two cities, one glance",
+      "keywords": ["世界时钟", "时区", "time zone"]
+    },
+    {
+      "id": "xnook.countdown",
+      "subtitle": "距离截止还有多久",
+      "subtitleEN": "Time until a deadline",
+      "keywords": ["倒数日", "截止", "deadline"]
+    },
+    {
+      "id": "xnook.status.cpu",
+      "subtitle": "所有核心的平均占用",
+      "subtitleEN": "Use across all cores",
+      "keywords": ["处理器", "负载", "processor"]
+    },
+    {
+      "id": "xnook.status.memory",
+      "subtitle": "已用与总内存",
+      "subtitleEN": "Used and total memory",
+      "keywords": ["运存", "RAM"]
+    },
+    {
+      "id": "xnook.status.battery",
+      "subtitle": "剩余电量与充电状态",
+      "subtitleEN": "Charge and power state",
+      "keywords": ["续航", "电源", "power"]
+    },
+    {
+      "id": "xnook.status.network",
+      "subtitle": "实时下载与上传速度",
+      "subtitleEN": "Download and upload",
+      "keywords": ["网络", "流量", "Wi-Fi", "上下行", "bandwidth"]
+    }
+  ]
+}

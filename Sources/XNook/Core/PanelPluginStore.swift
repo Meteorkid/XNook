@@ -5,20 +5,28 @@ import Observation
 enum PanelPluginConfiguration: Codable, Equatable {
     case dualClock(first: String, second: String)
     case countdown(title: String, deadline: Date)
+    case systemStatus(metric: PanelSystemMetric)
+
+    static var defaultProjectTitle: String { L10n.localized(zh: "项目交付", en: "Project launch") }
 
     var kind: PanelPluginKind {
         switch self {
         case .dualClock: return .dualClock
         case .countdown: return .countdown
+        case .systemStatus(let metric): return metric.kind
         }
     }
 
     static func sample(_ kind: PanelPluginKind, now: Date) -> Self {
         switch kind {
+        case .cpu: return .systemStatus(metric: .cpu)
+        case .memory: return .systemStatus(metric: .memory)
+        case .battery: return .systemStatus(metric: .battery)
+        case .network: return .systemStatus(metric: .network)
         case .dualClock: return .dualClock(first: "Asia/Shanghai", second: "America/New_York")
         case .countdown:
             let nextWeek = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now
-            return .countdown(title: L10n.localized(zh: "项目交付", en: "Project launch"), deadline: minute(nextWeek))
+            return .countdown(title: defaultProjectTitle, deadline: minute(nextWeek))
         }
     }
 
@@ -28,6 +36,7 @@ enum PanelPluginConfiguration: Codable, Equatable {
 
     func validate() throws {
         switch self {
+        case .systemStatus: return
         case .dualClock(let first, let second):
             guard first != second else { throw PanelPluginError.sameCity }
             guard ClockCity.find(first) != nil, ClockCity.find(second) != nil else { throw PanelPluginError.invalidCity }
@@ -128,7 +137,7 @@ struct PanelPluginLibrary: Equatable, Codable {
     private static func validateManifest(_ manifest: PanelPluginManifest, origin: PanelPluginOrigin,
                                          checkHostVersion: Bool, throwing error: PanelPluginError) throws {
         if origin == .builtin {
-            guard manifest.id.isBuiltin, manifest.id.builtinKind == manifest.kind else { throw error }
+            guard manifest.id.builtinKind == manifest.kind else { throw error }
         } else {
             guard !manifest.id.isReserved else { throw error }
         }
@@ -164,7 +173,7 @@ struct PanelPluginLibrary: Equatable, Codable {
 
     enum Change {
         /// 兼容内置插件入口：按类型编辑或添加官方内置作品，不影响其他同类社区作品。
-        case save(PanelPluginConfiguration)
+        case save(PanelPluginConfiguration, showNewInOverview: Bool = false)
         case edit(PanelPluginWorkID, PanelPluginConfiguration)
         case install(PanelPluginManifest, origin: PanelPluginOrigin)
         case update(PanelPluginManifest, origin: PanelPluginOrigin? = nil)
@@ -186,7 +195,7 @@ struct PanelPluginLibrary: Equatable, Codable {
             }
         }
         switch change {
-        case .save(let configuration):
+        case .save(let configuration, let showNewInOverview):
             try configuration.validate()
             try validateDeadline(configuration)
             let id = PanelPluginWorkID.builtin(configuration.kind)
@@ -195,7 +204,8 @@ struct PanelPluginLibrary: Equatable, Codable {
             } else {
                 guard installed.count < Self.maximumWorks else { throw PanelPluginError.limitReached }
                 installed.append(InstalledPanelPlugin(manifest: .builtin(configuration.kind),
-                                                      configuration: configuration, origin: .builtin))
+                                                      configuration: configuration, inOverview: showNewInOverview,
+                                                      origin: .builtin))
             }
         case .edit(let id, let configuration):
             let i = try index(id)
@@ -206,6 +216,9 @@ struct PanelPluginLibrary: Equatable, Codable {
         case .install(let manifest, let origin):
             try Self.validateManifest(manifest, origin: origin,
                                       checkHostVersion: true, throwing: .invalidManifest)
+            if origin == .builtin && manifest != .builtin(manifest.kind) {
+                throw PanelPluginError.invalidManifest
+            }
             if let existing = installed.first(where: { $0.id == manifest.id }) {
                 // 同一作品同版本且内容一致：幂等，不改动用户配置。
                 if existing.manifest == manifest { return }
@@ -221,8 +234,9 @@ struct PanelPluginLibrary: Equatable, Codable {
             }
             try configuration.validate()
             try validateDeadline(configuration)
+            // 只有官方目录提供明确的「添加到概览」。外部文件和社区作品维持原来的确认与显示规则。
             installed.append(InstalledPanelPlugin(manifest: manifest, configuration: configuration,
-                                                  origin: origin, installedAt: now))
+                                                  inOverview: origin == .builtin, origin: origin, installedAt: now))
         case .update(let manifest, let incomingOrigin):
             do { try manifest.validate() } catch { throw PanelPluginError.invalidManifest }
             let i = try index(manifest.id)
@@ -452,11 +466,12 @@ final class PanelPluginStore {
     }
 
     private static func migrate(_ legacy: LegacyLibrary) -> PanelPluginLibrary? {
-        guard legacy.version == 1, legacy.installed.count <= PanelPluginKind.allCases.count else { return nil }
+        guard legacy.version == 1, legacy.installed.count <= 2 else { return nil }
         var entries: [InstalledPanelPlugin] = []
         for item in legacy.installed {
             let kind = item.configuration.kind
-            guard !entries.contains(where: { $0.kind == kind }), (try? item.configuration.validate()) != nil else {
+            guard kind.systemMetric == nil, !entries.contains(where: { $0.kind == kind }),
+                  (try? item.configuration.validate()) != nil else {
                 return nil
             }
             entries.append(InstalledPanelPlugin(manifest: .builtin(kind), configuration: item.configuration,

@@ -54,6 +54,7 @@ final class PanelPluginSession {
     var statusMessage: String?
     var errorMessage: String?
     private(set) var samples: [PanelPluginManifest] = []
+    private(set) var official: OfficialPluginCatalog?
     @ObservationIgnored private var didLoadSamples = false
     @ObservationIgnored private var importGeneration = 0
 
@@ -70,6 +71,10 @@ final class PanelPluginSession {
 
     /// 随应用分发的示例清单只在打开集市时读取；若读取失败不永久锁死，下次打开可重试。
     func loadSamplesIfNeeded() {
+        if official == nil {
+            // 索引缺失或不兼容时仍可使用宿主登记的插件，不影响本地库与订阅。
+            official = try? OfficialPluginCatalog.load()
+        }
         guard !didLoadSamples else { return }
         do {
             samples = try PanelPluginCatalog.loadSamples()
@@ -81,7 +86,7 @@ final class PanelPluginSession {
 
     /// 已安装记录优先展示本机状态，远端候选版本单独用于预览，不能直接替换。
     func entries(library: PanelPluginLibrary) -> [PanelPluginCatalogEntry] {
-        var catalog = PanelPluginCatalog.builtinEntries()
+        var catalog = (official?.entries ?? PanelPluginCatalog.builtinEntries())
             + samples.map { PanelPluginCatalogEntry(manifest: $0, origin: .sample) }
         if let directory = community.catalog, let origin = community.origin {
             let existing = Set(catalog.map(\.id))
@@ -149,9 +154,12 @@ final class PanelPluginSession {
         if !terms.isEmpty {
             list = list.filter { entry in
                 let manifest = entry.manifest
-                let fields = [manifest.name, manifest.nameEN ?? "", manifest.author, manifest.summary,
+                var fields = [manifest.name, manifest.nameEN ?? "", manifest.author, manifest.summary,
                               manifest.summaryEN ?? "", manifest.id.rawValue, manifest.kind.title,
                               manifest.category.title, manifest.category.rawValue, manifest.kind.rawValue]
+                if entry.origin == .builtin {
+                    fields += ["官方", "official"] + (official?.works[entry.id]?.keywords ?? [])
+                }
                 return terms.allSatisfy { word in fields.contains { $0.localizedCaseInsensitiveContains(word) } }
             }
         }
@@ -174,7 +182,23 @@ final class PanelPluginSession {
         importManifest(manifest, sourceName: label, origin: origin, library: library)
     }
 
+    func addOfficial(_ entry: PanelPluginCatalogEntry, in store: PanelPluginStore,
+                     expecting library: PanelPluginLibrary, now: Date = .now) {
+        importGeneration += 1
+        statusMessage = nil
+        guard entry.origin == .builtin, library.plugin(entry.id) == nil else {
+            errorMessage = PanelPluginError.changed.localizedDescription
+            return
+        }
+        guard perform(.install(entry.manifest, origin: .builtin), in: store, expecting: library, now: now) else { return }
+        if detailID == entry.id { detail?.installed = true }
+        let name = entry.manifest.displayName
+        statusMessage = L10n.localized(zh: "「\(name)」已添加到概览。点「管理」可调整显示位置。",
+                                       en: "Added \(name) to Overview. Choose Manage to change its placement.")
+    }
+
     func edit(_ kind: PanelPluginKind, library: PanelPluginLibrary, now: Date = .now) {
+        if kind.systemMetric != nil { return openDetail(.builtin(kind), in: library) }
         importGeneration += 1
         let id = PanelPluginWorkID.builtin(kind)
         let existing = library.plugin(id)
@@ -190,6 +214,7 @@ final class PanelPluginSession {
             errorMessage = PanelPluginError.changed.localizedDescription
             return
         }
+        if entry.kind.systemMetric != nil { return openInstalledDetail(id, in: library) }
         errorMessage = nil
         statusMessage = nil
         draft = PanelPluginDraft(manifest: entry.manifest, workID: id, saved: entry.configuration,
@@ -199,7 +224,7 @@ final class PanelPluginSession {
     func save(to store: PanelPluginStore, now: Date = .now) {
         guard let draft else { return }
         let change: PanelPluginLibrary.Change = draft.workID.map { .edit($0, draft.configuration) }
-            ?? .save(draft.configuration)
+            ?? .save(draft.configuration, showNewInOverview: true)
         guard perform(change, in: store, expecting: draft.original, now: now) else { return }
         if detailID == draft.manifest.id { detail?.installed = true }
         let name = draft.manifest.displayName
@@ -501,8 +526,14 @@ struct PanelPluginCenter<Header: View>: View {
                         pinned: library.pinnedID == entry.id,
                         active: activity.isActive,
                         onBack: { session.closeDetail() },
-                        onAdd: { add(entry) },
-                        onEdit: { session.edit(entry.id, library: library) },
+                        onAdd: { add(entry, expecting: library) },
+                        onEdit: {
+                            if library.plugin(entry.id) == nil {
+                                session.edit(entry.manifest.kind, library: library)
+                            } else {
+                                session.edit(entry.id, library: library)
+                            }
+                        },
                         onRequest: { action in
                             session.request(action, in: store, expecting: library)
                         }, community: session.community,
@@ -613,20 +644,22 @@ struct PanelPluginCenter<Header: View>: View {
         return true
     }
 
-    private func add(_ entry: PanelPluginCatalogEntry) {
+    private func add(_ entry: PanelPluginCatalogEntry, expecting library: PanelPluginLibrary) {
         switch entry.origin {
         case .builtin:
-            session.edit(entry.manifest.kind, library: store.library)
+            session.addOfficial(entry, in: store, expecting: library)
         case .community:
-            session.previewSubscription(entry.manifest, library: store.library)
+            session.previewSubscription(entry.manifest, library: library)
         case .sample, .imported:
-            session.importManifest(entry.manifest, sourceName: nil, origin: entry.origin, library: store.library)
+            session.importManifest(entry.manifest, sourceName: nil, origin: entry.origin, library: library)
         }
     }
 
     private var collection: some View {
         let library = store.library
         let items = session.visibleEntries(library: library)
+        let featured = session.tab == .discover ? items.filter { $0.origin == .builtin } : []
+        let rows = session.tab == .discover ? items.filter { $0.origin != .builtin } : items
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Picker(L10n.localized(zh: "插件视图", en: "Plug-in view"), selection: $session.tab) {
@@ -658,19 +691,42 @@ struct PanelPluginCenter<Header: View>: View {
             if items.isEmpty {
                 emptyState(library: library)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(items) { entry in
-                            row(entry, library: library)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            if !featured.isEmpty {
+                                OfficialPluginShelf(entries: featured, catalog: session.official, library: library,
+                                    open: { session.openDetail($0, in: library) },
+                                    add: { add($0, expecting: library) })
+                            }
+                            if !featured.isEmpty, let first = rows.first {
+                                Button { scroll.scrollTo(first.id, anchor: .top) } label: {
+                                    HStack(spacing: 6) {
+                                        Text(L10n.localized(zh: "更多作品", en: "More Works")).font(.headline)
+                                        Text("(\(rows.count))").foregroundStyle(.secondary)
+                                        Spacer()
+                                        Image(systemName: "chevron.down").font(.caption)
+                                    }
+                                    .frame(height: 51)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("pluginShowMore")
+                                .expandedPanelDebugFrame(id: "pluginShowMore")
+                            }
+                            ForEach(rows) { entry in
+                                row(entry, library: library).id(entry.id)
+                            }
                         }
+                        .padding(.vertical, 1)
                     }
-                    .padding(.vertical, 1)
+                    .id(session.tab)
                 }
                 .frame(maxHeight: .infinity)
                 .expandedPanelDebugFrame(id: "pluginList")
             }
             Text(L10n.localized(zh: "离线可用 · 常驻只占一行，歌词、字幕和活动提醒优先 · 作品不含脚本",
-                                en: "Works offline · One pinned line; lyrics, captions and alerts first · No scripts"))
+                                en: "Works offline · Lyrics, captions and alerts take priority over pins · No scripts"))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
                 .accessibilityIdentifier("pluginFootnote")
         }
@@ -750,6 +806,15 @@ struct PanelPluginCenter<Header: View>: View {
         .expandedPanelDebugFrame(id: session.tab == .added && library.installed.isEmpty ? "pluginEmpty" : "pluginEmptyFiltered")
     }
 
+    private func placement(_ installed: InstalledPanelPlugin, library: PanelPluginLibrary) -> String {
+        guard installed.enabled else { return L10n.localized(zh: "已停用", en: "Disabled") }
+        var places: [String] = []
+        if installed.inOverview { places.append(L10n.localized(zh: "概览", en: "Overview")) }
+        if library.pinnedID == installed.id { places.append(L10n.localized(zh: "常驻小岛", en: "Pinned")) }
+        return places.isEmpty ? L10n.localized(zh: "尚未选择显示位置", en: "No placement selected")
+                              : places.joined(separator: " · ")
+    }
+
     private func row(_ entry: PanelPluginCatalogEntry, library: PanelPluginLibrary) -> some View {
         let installed = library.plugin(entry.id)
         let manifest = entry.manifest
@@ -774,10 +839,17 @@ struct PanelPluginCenter<Header: View>: View {
                             .font(.system(size: 10)).foregroundStyle(.orange).lineLimit(1).fixedSize()
                     }
                 }
-                Text(manifest.author + " · " + manifest.kind.title)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Text(session.tab == .community ? session.community.subtitle(for: entry) : manifest.displaySummary)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let installed, entry.origin == .builtin {
+                    Text(placement(installed, library: library))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(session.official?.works[entry.id]?.displaySubtitle ?? manifest.displaySummary)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(manifest.author + " · " + manifest.kind.title)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(session.tab == .community ? session.community.subtitle(for: entry) : manifest.displaySummary)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
@@ -803,25 +875,29 @@ struct PanelPluginCenter<Header: View>: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("pluginUpdate-" + entry.id.rawValue)
-                    } else {
+                    } else if installed.kind.systemMetric == nil {
                         Button(L10n.localized(zh: "设置", en: "Edit")) { session.edit(entry.id, library: library) }
                             .accessibilityIdentifier("pluginEdit-" + entry.id.rawValue)
                     }
                 } else {
-                    Button(entry.origin == .builtin ? L10n.localized(zh: "添加…", en: "Add…")
-                                                     : L10n.localized(zh: "添加", en: "Add")) {
-                        add(entry)
+                    Button(L10n.localized(zh: "添加", en: "Add")) {
+                        add(entry, expecting: library)
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("pluginAdd-" + entry.id.rawValue)
                 }
-                Button { session.openDetail(entry, in: library) } label: {
-                    Image(systemName: "info.circle").frame(width: 22, height: 22)
+                if manifest.kind.systemMetric != nil {
+                    Button(L10n.localized(zh: "管理", en: "Manage")) { session.openDetail(entry, in: library) }
+                        .accessibilityIdentifier("pluginManage-" + entry.id.rawValue)
+                } else {
+                    Button { session.openDetail(entry, in: library) } label: {
+                        Image(systemName: "info.circle").frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.localized(zh: "查看详情", en: "View Details"))
+                    .accessibilityLabel(L10n.localized(zh: "查看\(manifest.displayName)详情", en: "View details for \(manifest.displayName)"))
+                    .accessibilityIdentifier("pluginDetail-" + entry.id.rawValue)
                 }
-                .buttonStyle(.plain)
-                .help(L10n.localized(zh: "查看详情", en: "View Details"))
-                .accessibilityLabel(L10n.localized(zh: "查看\(manifest.displayName)详情", en: "View details for \(manifest.displayName)"))
-                .accessibilityIdentifier("pluginDetail-" + entry.id.rawValue)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -876,8 +952,8 @@ private struct PluginPreviewCard: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        PluginTimeline(active: active) { now in
-            PanelPluginFace(configuration: configuration, now: now, workID: workID)
+        PluginTimeline(active: active && configuration.kind.systemMetric == nil) { now in
+            PanelPluginFace(configuration: configuration, now: now, workID: workID, active: active)
         }
         .frame(height: 54)
         .padding(.horizontal, 14)
@@ -985,11 +1061,18 @@ struct PanelPluginDetailView: View {
         return installed.enabled ? .green : .orange
     }
 
-    private var previewFace: some View {
-        PluginPreviewCard(configuration: installed?.configuration
-            ?? manifest.defaultConfiguration.resolved(kind: manifest.kind, now: .now)
-            ?? PanelPluginConfiguration.sample(manifest.kind, now: .now),
-            active: active, workID: entry.id)
+    @ViewBuilder private var previewFace: some View {
+        if installed?.enabled == false && manifest.kind.systemMetric != nil {
+            Text(L10n.localized(zh: "插件已停用，启用后恢复采样。", en: "Enable this plug-in to resume sampling."))
+                .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(IslandStyle.cardRest(for: scheme), in: RoundedRectangle(cornerRadius: 12))
+        } else {
+            PluginPreviewCard(configuration: installed?.configuration
+                ?? manifest.initialConfiguration(now: .now)
+                ?? PanelPluginConfiguration.sample(manifest.kind, now: .now),
+                active: active, workID: entry.id)
+        }
     }
 
     private var metadata: some View {
@@ -1021,7 +1104,7 @@ struct PanelPluginDetailView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 PluginMetaRow(label: L10n.localized(zh: "默认配置", en: "Defaults"),
-                              value: manifest.defaultConfiguration.summary(kind: manifest.kind),
+                              value: manifest.defaultSummary,
                               lineLimit: 2, expand: true, selectable: true)
                 PluginMetaRow(label: L10n.localized(zh: "来源", en: "Source"), value: entry.origin.badge,
                               lineLimit: 2, expand: true, selectable: true)
@@ -1058,8 +1141,10 @@ struct PanelPluginDetailView: View {
             }
             .toggleStyle(.checkbox)
             HStack(spacing: 8) {
-                Button(L10n.localized(zh: "编辑本机设置…", en: "Edit Local Settings…"), action: onEdit)
-                    .accessibilityIdentifier("pluginDetailEdit")
+                if installed.kind.systemMetric == nil {
+                    Button(L10n.localized(zh: "编辑本机设置…", en: "Edit Local Settings…"), action: onEdit)
+                        .accessibilityIdentifier("pluginDetailEdit")
+                }
                 Spacer()
                 if let previous = installed.rollbackManifest {
                     Button(L10n.localized(zh: "回退到 v\(previous.version.description)",
@@ -1085,11 +1170,21 @@ struct PanelPluginDetailView: View {
 
     private var uninstalledSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button(L10n.localized(zh: "添加作品", en: "Add Work"), action: onAdd)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("pluginDetailAdd")
-            Text(L10n.localized(zh: "添加前会先预览，确认后才保存。默认启用，概览与常驻默认关闭；本机设置只保存在这台 Mac。",
-                                en: "You will preview before anything is saved. New works start enabled, with Overview and Pin off; local settings stay on this Mac."))
+            HStack {
+                Button(entry.origin == .builtin ? L10n.localized(zh: "添加到概览", en: "Add to Overview")
+                                               : L10n.localized(zh: "添加作品", en: "Add Work"), action: onAdd)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("pluginDetailAdd")
+                if entry.origin == .builtin && manifest.kind.systemMetric == nil {
+                    Button(L10n.localized(zh: "自定义添加…", en: "Customize…"), action: onEdit)
+                        .accessibilityIdentifier("pluginCustomize")
+                }
+            }
+            Text(entry.origin == .builtin
+                ? L10n.localized(zh: "添加后在概览中显示。可随时停用、移除或设为常驻，不会替换已有常驻作品。",
+                                  en: "Adds to Overview and keeps your current pin. Manage or remove it at any time.")
+                : L10n.localized(zh: "确认预览后才保存。默认启用，概览与常驻默认关闭。本机设置只保存在这台 Mac。",
+                                  en: "Preview before saving. New works start enabled with Overview and Pin off. Settings stay on this Mac."))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1282,7 +1377,7 @@ struct PanelPluginImportView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 PluginMetaRow(label: L10n.localized(zh: "默认配置", en: "Defaults"),
-                              value: manifest.defaultConfiguration.summary(kind: manifest.kind), lineLimit: 2, expand: true)
+                              value: manifest.defaultSummary, lineLimit: 2, expand: true)
                 PluginMetaRow(label: L10n.localized(zh: "许可", en: "License"), value: manifest.license ?? L10n.localized(zh: "未声明", en: "Not declared"), lineLimit: 2, expand: true)
             }
             PluginMetaRow(label: L10n.localized(zh: "能力声明", en: "Capabilities"),

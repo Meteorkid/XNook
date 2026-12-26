@@ -34,9 +34,12 @@ final class PanelPluginNativeTests: XCTestCase {
                 })
                 let suffix = "\(lang)-\(scheme == .dark ? "dark" : "light")"
                 try render(center, scheme: scheme, width: 520, height: 440) { host, record in
-                    // 发现页：官方内置 + 示例共 4 行，全部在列表视口内且互不重叠。
-                    try self.assertRows(record, ids: self.builtinIDs + self.sampleIDs)
+                    // 首屏校验六款官方作品；首屏下方的示例通过搜索进入实际视口。
                     try self.capture(host, "discover-" + suffix)
+                    try self.assertOfficialShelf(record)
+                    session.query = "XNook Samples"
+                    self.settle(host)
+                    try self.assertRows(record, ids: self.sampleIDs)
 
                     // 搜索与分类筛选。
                     session.query = lang == "zh" ? "伦敦" : "London"
@@ -98,7 +101,8 @@ final class PanelPluginNativeTests: XCTestCase {
                     try store.perform(.overview(.builtin(.countdown), true), expecting: store.library)
                     try store.perform(.pin(.builtin(.dualClock), true), expecting: store.library)
                     self.settle(host)
-                    try self.assertRows(record, ids: self.builtinIDs + self.sampleIDs)
+                    try self.assertOfficialShelf(record)
+                    XCTAssertEqual(session.visibleEntries(library: store.library).suffix(2).map(\.id), self.sampleIDs)
 
                     session.onlyInstalled = true
                     self.settle(host)
@@ -126,7 +130,11 @@ final class PanelPluginNativeTests: XCTestCase {
                     self.settle(host)
                     XCTAssertNotNil(store.library.plugin(sample.id))
                     XCTAssertNotNil(session.statusMessage)
-                    try self.assertRows(record, ids: self.builtinIDs + self.sampleIDs)
+                    try self.assertOfficialShelf(record)
+                    session.query = "sample."
+                    self.settle(host)
+                    try self.assertRows(record, ids: self.sampleIDs)
+                    session.query = ""
 
                     // 同版本同内容再次导入：提示已安装，不产生重复作品。
                     session.importManifest(sample, sourceName: "london-tokyo-clocks.xnook-plugin.json",
@@ -176,7 +184,7 @@ final class PanelPluginNativeTests: XCTestCase {
                 let hub = PanelLayoutLibraryView(store: profiles, currentLayout: .factoryDefault, session: nav, plugins: store,
                                                  onApply: { _ in XCTFail() }, onClose: { XCTFail() })
                 try render(hub, scheme: scheme, width: 520, height: 440) { host, record in
-                    try self.assertRows(record, ids: self.builtinIDs + [self.sampleIDs[0]])
+                    try self.assertOfficialShelf(record)
                     try self.capture(host, "integrated-" + suffix)
                     nav.section = .gallery
                     self.settle(host)
@@ -228,7 +236,11 @@ final class PanelPluginNativeTests: XCTestCase {
             try store.perform(.pin(id, true), expecting: store.library)
             let suffix = "\(lang)-\(scheme == .dark ? "dark" : "light")"
             try render(center, scheme: scheme, width: 520, height: 440) { host, record in
-                try self.assertRows(record, ids: self.builtinIDs + [id])
+                try self.assertOfficialShelf(record)
+                session.query = id.rawValue
+                self.settle(host)
+                try self.assertRows(record, ids: [id])
+                session.query = ""
                 // 更新预览：明确提示版本变化、新增能力和配置保留。
                 session.importData(try v2.encoded(), sourceName: "delivery-1.1.0.xnook-plugin.json",
                                    origin: .imported, library: store.library)
@@ -362,6 +374,124 @@ final class PanelPluginNativeTests: XCTestCase {
         }
     }
 
+    func testLiveSystemStripStartsAndStopsAndOfficialDetailFits() throws {
+        try requireRendering()
+        let f = try CommunityFixture()
+        defer { f.finish() }
+        let official = try OfficialPluginCatalog.load()
+        for entry in official.entries where entry.manifest.category == .system {
+            f.session.addOfficial(entry, in: f.store, expecting: f.store.library)
+        }
+        let items = f.store.library.overview
+        XCTAssertEqual(items.count, 4)
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        for (language, scheme) in [("zh", ColorScheme.dark), ("en", .light)] {
+            var arguments = original
+            arguments["appLanguage"] = language
+            UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            let model = StatusStripModel()
+            let strip = StatusStripFixture(items: items, model: model)
+            let monitor = SystemStatusMonitor.shared
+            let size = PanelPluginStrip.height(count: 4, width: 580)
+            try render(strip, scheme: scheme, width: 580, height: size) { host, record in
+                let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+                while monitor.ready.count != 4 && ContinuousClock.now < deadline { self.settle(host) }
+                XCTAssertEqual(monitor.ready, Set(PanelSystemMetric.allCases))
+                for item in items {
+                    let outer = try XCTUnwrap(record.frames["pluginOverview-" + item.id.rawValue])
+                    let inner = try XCTUnwrap(record.frames["pluginFace-" + item.id.rawValue])
+                    XCTAssertTrue(outer.insetBy(dx: -1, dy: -1).contains(inner))
+                }
+                self.settle(host)
+                try self.capture(host, "system-live-" + language)
+                model.active = false
+                self.settle(host)
+                XCTAssertTrue(monitor.ready.isEmpty)
+                XCTAssertEqual(monitor.reading, MacSystemReading())
+            }
+            let center = PanelPluginCenter(store: f.store, session: f.session, header: {
+                HStack { Text(L10n.pluginMarket).font(.headline); Spacer() }.padding(.horizontal, 16).frame(height: 48)
+            })
+            f.session.tab = .discover
+            f.session.statusMessage = nil
+            try render(center, scheme: scheme, width: 520, height: 440) { host, record in
+                try self.assertOfficialShelf(record)
+                try self.capture(host, "system-installed-" + language)
+                for item in items {
+                    f.session.openInstalledDetail(item.id, in: f.store.library)
+                    self.settle(host)
+                    try self.assertDetail(record, installed: true)
+                    f.session.closeDetail()
+                    self.settle(host)
+                }
+                try self.assertRows(record, ids: items.map(\.id))
+                try self.capture(host, "system-managed-" + language)
+            }
+        }
+    }
+
+    private func scrollView(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { self.scrollView($0) }.first
+    }
+
+    func testScrollingSystemCardOutOfViewStopsSamplingUntilItReturns() throws {
+        try requireRendering()
+        let monitor = SystemStatusMonitor {
+            { _ in MacSystemReading(batteryPercent: 70) }
+        }
+        let content = ScrollView {
+            VStack {
+                LiveSystemStatus(metric: .battery, active: true, compact: false, monitor: monitor)
+                    .frame(width: 300, height: 60)
+                Color.clear.frame(height: 500)
+            }
+        }
+        try render(content, scheme: .dark, width: 320, height: 140) { host, _ in
+            let scroll = try XCTUnwrap(self.scrollView(host))
+            let document = try XCTUnwrap(scroll.documentView)
+            XCTAssertEqual(monitor.ready, [.battery])
+            document.scroll(NSPoint(x: 0, y: 260))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            self.settle(host)
+            XCTAssertTrue(monitor.ready.isEmpty)
+            document.scroll(.zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            self.settle(host)
+            XCTAssertEqual(monitor.ready, [.battery])
+        }
+    }
+
+    func testMoreWorksScrollAndSearchReachBothSamples() throws {
+        try requireRendering()
+        let f = try CommunityFixture()
+        defer { f.finish() }
+        let center = PanelPluginCenter(store: f.store, session: f.session) {
+            Text(L10n.pluginMarket).font(.headline).frame(height: 48)
+        }
+        try render(center, scheme: .dark, width: 520, height: 440) { host, record in
+            let viewport = try XCTUnwrap(record.frames["pluginList"])
+            let action = try XCTUnwrap(record.frames["pluginShowMore"])
+            XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(action))
+            let scroll = try XCTUnwrap(self.scrollView(host))
+            let document = try XCTUnwrap(scroll.documentView)
+            document.scroll(NSPoint(x: 0, y: max(0, document.bounds.height - scroll.contentView.bounds.height)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            self.settle(host)
+            try self.assertRows(record, ids: self.sampleIDs)
+            for id in self.sampleIDs {
+                let row = try XCTUnwrap(record.frames["pluginRow-" + id.rawValue])
+                XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(row), "示例未完整显示 \(row) / \(viewport)")
+            }
+            try self.capture(host, "discover-scrolled")
+            f.session.query = "RAM"
+            self.settle(host)
+            try self.assertRows(record, ids: [.builtin(.memory)])
+            try self.capture(host, "official-search")
+        }
+    }
+
     func testBothCardsAndPinnedLinesFitNarrowWidths() throws {
         try requireRendering()
         let entries: [InstalledPanelPlugin] = [
@@ -491,6 +621,28 @@ final class PanelPluginNativeTests: XCTestCase {
 
     /// 列表区域是可滚动容器：条目必须水平对齐在视口内、按顺序排列且互不重叠；
     /// 超出视口底部的部分允许滚动查看。
+    private func assertOfficialShelf(_ record: PluginGeometry) throws {
+        let viewport = try XCTUnwrap(record.frames["pluginList"])
+        let shelf = try XCTUnwrap(record.frames["officialShelf"])
+        XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(shelf), "官方插件超出首屏 \(shelf) / \(viewport)")
+        let ids = builtinIDs + PanelSystemMetric.allCases.map { PanelPluginWorkID.builtin($0.kind) }
+        var tiles: [CGRect] = []
+        for (i, id) in ids.enumerated() {
+            let tile = try XCTUnwrap(record.frames["pluginRow-" + id.rawValue])
+            XCTAssertTrue(viewport.insetBy(dx: -1, dy: -1).contains(tile))
+            XCTAssertGreaterThan(tile.width, 210)
+            XCTAssertGreaterThanOrEqual(tile.height, 52)
+            XCTAssertFalse(tiles.contains { $0.intersects(tile) })
+            if i % 2 == 1 {
+                XCTAssertEqual(tile.midY, tiles[i - 1].midY, accuracy: 1)
+                XCTAssertGreaterThan(tile.minX, tiles[i - 1].maxX)
+            } else if i > 0 {
+                XCTAssertGreaterThan(tile.minY, tiles[i - 2].maxY)
+            }
+            tiles.append(tile)
+        }
+    }
+
     private func assertRows(_ record: PluginGeometry, ids: [PanelPluginWorkID]) throws {
         let viewport = try XCTUnwrap(record.frames["pluginList"], "缺少插件列表视口 \(record.frames.keys)")
         var ordered: [CGRect] = []
@@ -646,4 +798,18 @@ final class PanelPluginNativeTests: XCTestCase {
 @MainActor
 private final class PluginGeometry {
     var frames: [String: CGRect] = [:]
+}
+
+@MainActor @Observable
+private final class StatusStripModel {
+    var active = true
+}
+
+private struct StatusStripFixture: View {
+    let items: [InstalledPanelPlugin]
+    let model: StatusStripModel
+
+    var body: some View {
+        PanelPluginStrip(items: items, width: 580, active: model.active, open: { _ in })
+    }
 }

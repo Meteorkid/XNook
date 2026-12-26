@@ -1,10 +1,53 @@
 import Darwin
 import Foundation
 
+enum PanelSystemMetric: String, Codable, CaseIterable, Hashable, Sendable {
+    case cpu, memory, battery, network
+
+    var kind: PanelPluginKind {
+        switch self {
+        case .cpu: return .cpu
+        case .memory: return .memory
+        case .battery: return .battery
+        case .network: return .network
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cpu: return "cpu"
+        case .memory: return "memorychip"
+        case .battery: return "battery.75percent"
+        case .network: return "arrow.up.arrow.down"
+        }
+    }
+
+    var title: String { L10n.localized(zh: names.zh, en: names.en) }
+    var names: (zh: String, en: String) {
+        switch self {
+        case .cpu: return ("CPU 占用", "CPU Usage")
+        case .memory: return ("内存", "Memory")
+        case .battery: return ("电池", "Battery")
+        case .network: return ("网速", "Network Speed")
+        }
+    }
+
+    var summaries: (zh: String, en: String) {
+        switch self {
+        case .cpu: return ("查看所有核心在采样间隔内的平均使用率。", "Average CPU usage across all cores since the last sample.")
+        case .memory: return ("查看估算的已用物理内存与总内存，不含可回收缓存。", "Estimated physical memory in use and total memory, excluding reclaimable cache.")
+        case .battery: return ("查看内置电池的剩余电量和充电状态。没有内置电池时显示不可用。", "Built-in battery level and charging state. Unavailable on Macs without a battery.")
+        case .network: return ("查看活跃 Wi-Fi 和以太网接口的合计下载、上传速度。仅读取字节计数。", "Combined download and upload speeds for active Wi-Fi and Ethernet interfaces. Uses byte counters only.")
+        }
+    }
+}
+
 /// 卡片渲染类型。只决定由哪个内置 SwiftUI 渲染器绘制，不再充当作品的唯一标识。
 /// 同一个类型可以有多个作者发布的不同作品，并同时安装。
 enum PanelPluginKind: String, Codable, CaseIterable, Hashable, Identifiable {
-    case dualClock, countdown
+    case dualClock, countdown, cpu, memory, battery, network
+
+    var systemMetric: PanelSystemMetric? { PanelSystemMetric(rawValue: rawValue) }
 
     var id: Self { self }
 
@@ -12,14 +55,19 @@ enum PanelPluginKind: String, Codable, CaseIterable, Hashable, Identifiable {
         switch self {
         case .dualClock: return L10n.localized(zh: "双城时钟", en: "World Clock")
         case .countdown: return L10n.localized(zh: "项目倒计时", en: "Project Countdown")
+        case .cpu, .memory, .battery, .network: return systemMetric?.title ?? rawValue
         }
     }
 
-    var icon: String { self == .dualClock ? "globe" : "hourglass" }
-    var category: PanelPluginCategory { self == .dualClock ? .time : .productivity }
+    var icon: String { systemMetric?.icon ?? (self == .dualClock ? "globe" : "hourglass") }
+    var category: PanelPluginCategory {
+        if systemMetric != nil { return .system }
+        return self == .dualClock ? .time : .productivity
+    }
 
     var requiredCapabilities: [PanelPluginCapability] {
-        self == .dualClock ? [.systemTime, .timeZones] : [.systemTime]
+        if systemMetric != nil { return [.systemStatus] }
+        return self == .dualClock ? [.systemTime, .timeZones] : [.systemTime]
     }
 
     /// 作品可选的图标白名单，避免任意符号名导致空白卡片。
@@ -29,12 +77,13 @@ enum PanelPluginKind: String, Codable, CaseIterable, Hashable, Identifiable {
             return ["globe", "clock", "globe.americas", "sun.max.fill", "moon.stars.fill", "arrow.left.arrow.right"]
         case .countdown:
             return ["hourglass", "flag.checkered", "calendar", "target", "timer", "alarm"]
+        case .cpu, .memory, .battery, .network: return [icon]
         }
     }
 }
 
 enum PanelPluginCategory: String, Codable, CaseIterable, Identifiable {
-    case time, productivity
+    case time, productivity, system
 
     var id: Self { self }
 
@@ -42,6 +91,7 @@ enum PanelPluginCategory: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .time: return L10n.localized(zh: "时间与时区", en: "Time & Zones")
         case .productivity: return L10n.localized(zh: "项目与效率", en: "Projects")
+        case .system: return L10n.localized(zh: "系统状态", en: "System")
         }
     }
 }
@@ -50,11 +100,13 @@ enum PanelPluginCategory: String, Codable, CaseIterable, Identifiable {
 enum PanelPluginCapability: String, Codable, CaseIterable, Hashable {
     case systemTime = "system-time"
     case timeZones = "time-zones"
+    case systemStatus = "system-status"
 
     var title: String {
         switch self {
         case .systemTime: return L10n.localized(zh: "读取系统时间", en: "Read system time")
         case .timeZones: return L10n.localized(zh: "读取系统时区", en: "Read system zones")
+        case .systemStatus: return L10n.localized(zh: "只读本机状态，不上传数据", en: "Read local metrics, no uploads")
         }
     }
 }
@@ -104,17 +156,18 @@ struct PanelPluginWorkID: Hashable, Codable, RawRepresentable, Identifiable, Cus
     static let builtinCountdown = PanelPluginWorkID(unchecked: "xnook.countdown")
 
     static func builtin(_ kind: PanelPluginKind) -> Self {
-        kind == .dualClock ? .builtinWorldClock : .builtinCountdown
+        if let metric = kind.systemMetric { return Self(unchecked: "xnook.status." + metric.rawValue) }
+        return kind == .dualClock ? .builtinWorldClock : .builtinCountdown
     }
 
-    var isBuiltin: Bool { self == .builtinWorldClock || self == .builtinCountdown }
+    var isBuiltin: Bool { builtinKind != nil }
     var isReserved: Bool { rawValue.hasPrefix("xnook.") }
 
     var builtinKind: PanelPluginKind? {
         switch self {
         case .builtinWorldClock: return .dualClock
         case .builtinCountdown: return .countdown
-        default: return nil
+        default: return PanelSystemMetric.allCases.first { Self.builtin($0.kind) == self }?.kind
         }
     }
 }
@@ -253,6 +306,8 @@ struct PanelPluginDefaultConfiguration: Codable, Equatable {
             guard let title, let days else { return nil }
             let deadline = PanelPluginConfiguration.minute(now.addingTimeInterval(Double(days) * 86_400))
             return .countdown(title: title, deadline: deadline)
+        case .cpu, .memory, .battery, .network:
+            return kind.systemMetric.map { .systemStatus(metric: $0) }
         }
     }
 
@@ -266,6 +321,8 @@ struct PanelPluginDefaultConfiguration: Codable, Equatable {
             let title = title ?? ""
             let count = days ?? 0
             return L10n.localized(zh: "\(title) · \(count) 天后", en: "\(title) · in \(count) days")
+        case .cpu, .memory, .battery, .network:
+            return L10n.localized(zh: "仅在显示时刷新", en: "While visible")
         }
     }
 
@@ -283,6 +340,10 @@ struct PanelPluginDefaultConfiguration: Codable, Equatable {
             let sample = PanelPluginConfiguration.countdown(
                 title: title, deadline: Date(timeIntervalSince1970: 1_800_000_000))
             do { try sample.validate() } catch { throw PanelPluginFileError.invalidConfiguration }
+        case .cpu, .memory, .battery, .network:
+            guard first == nil, second == nil, title == nil, days == nil else {
+                throw PanelPluginFileError.invalidConfiguration
+            }
         }
     }
 }
@@ -314,8 +375,17 @@ struct PanelPluginManifest: Equatable, Codable {
     var displayName: String { L10n.localized(zh: name, en: nameEN ?? name) }
     var displaySummary: String { L10n.localized(zh: summary, en: summaryEN ?? summary) }
 
+    // 已缓存的官方清单在切换语言后也须保持一致。只在预览或创建时本地化默认项目名。
+    private var localizedDefaults: PanelPluginDefaultConfiguration {
+        var defaults = defaultConfiguration
+        if id == .builtinCountdown { defaults.title = PanelPluginConfiguration.defaultProjectTitle }
+        return defaults
+    }
+
+    var defaultSummary: String { localizedDefaults.summary(kind: kind) }
+
     func initialConfiguration(now: Date) -> PanelPluginConfiguration? {
-        defaultConfiguration.resolved(kind: kind, now: now)
+        localizedDefaults.resolved(kind: kind, now: now)
     }
 
     func validate(allowReserved: Bool = false, checkHostVersion: Bool = true) throws {
@@ -324,6 +394,13 @@ struct PanelPluginManifest: Equatable, Codable {
             throw PanelPluginFileError.unsupportedFormatVersion(formatVersion)
         }
         if !allowReserved, id.isReserved { throw PanelPluginFileError.reservedIdentifier }
+        if kind.systemMetric != nil {
+            guard allowReserved, id == .builtin(kind), category == .system, capabilities == [.systemStatus] else {
+                throw PanelPluginFileError.unsupportedKind(kind.rawValue)
+            }
+        } else if category == .system || capabilities.contains(.systemStatus) {
+            throw PanelPluginFileError.unsupportedCapability(PanelPluginCapability.systemStatus.rawValue)
+        }
 
         func validText(_ text: String, limit: Int) -> Bool {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -410,7 +487,7 @@ struct PanelPluginManifest: Equatable, Codable {
         guard let dto = try? JSONDecoder().decode(DTO.self, from: data) else {
             throw PanelPluginFileError.unreadable
         }
-        guard let kind = PanelPluginKind(rawValue: dto.kind) else {
+        guard let kind = PanelPluginKind(rawValue: dto.kind), kind.systemMetric == nil else {
             throw PanelPluginFileError.unsupportedKind(dto.kind)
         }
         guard let defaultObject = object["defaultConfiguration"] as? [String: Any] else {
@@ -504,7 +581,20 @@ struct PanelPluginManifest: Equatable, Codable {
                 minimumHostVersion: PanelPluginVersion(major: 1, minor: 6, patch: 4),
                 capabilities: [.systemTime], license: "Built-in",
                 defaultConfiguration: .countdown(title: "项目交付", days: 7))
+        case .cpu: return status(.cpu)
+        case .memory: return status(.memory)
+        case .battery: return status(.battery)
+        case .network: return status(.network)
         }
+    }
+
+    private static func status(_ metric: PanelSystemMetric) -> Self {
+        Self(id: .builtin(metric.kind), name: metric.names.zh, nameEN: metric.names.en,
+             version: PanelPluginVersion(major: 1, minor: 0, patch: 0), author: "XNook",
+             summary: metric.summaries.zh, summaryEN: metric.summaries.en,
+             icon: metric.icon, kind: metric.kind, category: .system,
+             minimumHostVersion: PanelPluginHost.currentVersion, capabilities: [.systemStatus],
+             license: "Built-in", defaultConfiguration: .init())
     }
 }
 

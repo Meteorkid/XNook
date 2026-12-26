@@ -15,7 +15,16 @@ struct PluginTimeline<Content: View>: View {
 }
 
 extension PanelPluginKind {
-    var tint: Color { self == .dualClock ? .teal : .orange }
+    var tint: Color {
+        switch self {
+        case .dualClock: return .teal
+        case .countdown: return .orange
+        case .cpu: return .blue
+        case .memory: return .indigo
+        case .battery: return .green
+        case .network: return .cyan
+        }
+    }
 }
 
 struct PanelPluginFace: View {
@@ -23,6 +32,7 @@ struct PanelPluginFace: View {
     let now: Date
     var compact = false
     var workID: PanelPluginWorkID?
+    var active = false
 
     var body: some View {
         Group {
@@ -33,6 +43,8 @@ struct PanelPluginFace: View {
                 }
             case .countdown(let title, let deadline):
                 countdown(title: title, deadline: deadline)
+            case .systemStatus(let metric):
+                LiveSystemStatus(metric: metric, active: active, compact: compact)
             }
         }
         .monospacedDigit()
@@ -182,9 +194,9 @@ struct PanelPluginStrip: View {
 
     private func card(_ item: InstalledPanelPlugin, width cardWidth: CGFloat) -> some View {
         Button { open(item.id) } label: {
-            PluginTimeline(active: active) { date in
+            PluginTimeline(active: active && item.kind.systemMetric == nil) { date in
                 PanelPluginFace(configuration: item.configuration, now: date,
-                                compact: cardWidth < 370, workID: item.id)
+                                compact: cardWidth < 370, workID: item.id, active: active)
             }
             .padding(.horizontal, cardWidth < 200 ? 6 : 14)
             .frame(width: cardWidth, height: Self.cardHeight)
@@ -205,9 +217,11 @@ struct PinnedPluginLine: View {
     private var configuration: PanelPluginConfiguration { entry.configuration }
 
     var body: some View {
-        PluginTimeline(active: active) { date in
+        PluginTimeline(active: active && entry.kind.systemMetric == nil) { date in
             Group {
                 switch configuration {
+                case .systemStatus(let metric):
+                    LiveSystemStatus(metric: metric, active: active, compact: true, pinned: true)
                 case .dualClock(let first, let second):
                     if let a = ClockCity.find(first), let b = ClockCity.find(second) {
                         let first = CityTime(a, at: date)

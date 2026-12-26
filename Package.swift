@@ -35,6 +35,7 @@ let package = Package(
             resources: [
                 .copy("Resources/MediaRemoteBridge/run.pl"),
                 .copy("Resources/LayoutGallery.json"),
+                .copy("Resources/OfficialPlugins.json"),
                 .copy("Resources/PluginGallery.json")
             ]
         ),

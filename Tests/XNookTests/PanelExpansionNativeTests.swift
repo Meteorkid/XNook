@@ -218,10 +218,18 @@ final class PanelExpansionNativeTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["XNOOK_MEASURE_SCROLL"] == "1" else {
             throw XCTSkip("需要启用合成下滑计时")
         }
-        try await verifyExpansion(measureScrolls: true, withPlugins: true)
+        try await verifyExpansion(measureScrolls: true, plugins: [.dualClock, .countdown])
     }
 
-    private func verifyExpansion(measureScrolls: Bool = false, withPlugins: Bool = false) async throws {
+    func testLocalScrollWithPinnedCPUAndAllOfficialWorks() async throws {
+        guard ProcessInfo.processInfo.environment["XNOOK_MEASURE_SCROLL"] == "1" else {
+            throw XCTSkip("需要启用合成下滑计时")
+        }
+        try await verifyExpansion(measureScrolls: true, plugins: PanelPluginKind.allCases)
+    }
+
+    private func verifyExpansion(measureScrolls: Bool = false, plugins kinds: [PanelPluginKind] = []) async throws {
+        let withPlugins = !kinds.isEmpty
         guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
             throw XCTSkip("使用 XNOOK_RENDER_UI=1 验证原生居中展开")
         }
@@ -242,12 +250,13 @@ final class PanelExpansionNativeTests: XCTestCase {
         if withPlugins {
             fixture.defaults.set(false, forKey: "showTickerLine")
             fixture.defaults.set(false, forKey: "showLyrics")
-            for kind in PanelPluginKind.allCases {
+            for kind in kinds {
                 let id = PanelPluginWorkID.builtin(kind)
                 try plugins.perform(.save(.sample(kind, now: .now)), expecting: plugins.library)
                 try plugins.perform(.overview(id, true), expecting: plugins.library)
             }
-            try plugins.perform(.pin(.builtin(.dualClock), true), expecting: plugins.library)
+            let pinned: PanelPluginKind = kinds.contains(.cpu) ? .cpu : .dualClock
+            try plugins.perform(.pin(.builtin(pinned), true), expecting: plugins.library)
         }
         let screen = NSScreen.main?.frame
         let window = NotchWindow(pointerLocation: {
@@ -293,7 +302,7 @@ final class PanelExpansionNativeTests: XCTestCase {
         XCTAssertGreaterThan(source.width, 0)
         if withPlugins {
             XCTAssertGreaterThanOrEqual(source.height, IslandSizeCalculator.collapsedShapeHeight + 21)
-            XCTAssertEqual(plugins.library.overview.count, 2)
+            XCTAssertEqual(plugins.library.overview.count, kinds.count)
         }
 
         if measureScrolls {
@@ -323,7 +332,7 @@ final class PanelExpansionNativeTests: XCTestCase {
                 let start = try XCTUnwrap(samples.first { $0.stage == .animationStart })
                 XCTAssertEqual(start.source, .scroll)
                 XCTAssertEqual(recognition.expansion, start.expansion)
-                print("Synthetic local scroll run=\(run) recognizedMS=\(recognition.milliseconds) animationStartMS=\(start.milliseconds) plugins=\(withPlugins)")
+                print("Synthetic local scroll run=\(run) recognizedMS=\(recognition.milliseconds) animationStartMS=\(start.milliseconds) plugins=\(withPlugins) count=\(kinds.count)")
                 XCTAssertLessThanOrEqual(start.milliseconds, 37)
             }
             return

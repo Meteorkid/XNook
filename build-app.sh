@@ -29,6 +29,7 @@ mkdir -p "${RESOURCES}"
 cp "scripts/claude-stop-hook.py" "${RESOURCES}/claude-stop-hook.py"
 cp "Sources/XNook/Resources/LayoutGallery.json" "${RESOURCES}/LayoutGallery.json"
 cp "Sources/XNook/Resources/PluginGallery.json" "${RESOURCES}/PluginGallery.json"
+cp "Sources/XNook/Resources/OfficialPlugins.json" "${RESOURCES}/OfficialPlugins.json"
 
 # Copy executable
 cp "${BUILD_DIR}/release/XNook" "${MACOS}/${APP_NAME}"

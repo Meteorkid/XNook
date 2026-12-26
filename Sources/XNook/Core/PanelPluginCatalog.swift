@@ -7,6 +7,50 @@ struct PanelPluginCatalogEntry: Identifiable, Equatable {
     var id: PanelPluginWorkID { manifest.id }
 }
 
+/// 官方目录只引用宿主已登记的 ID。目录随签名应用交付，导入文件和订阅源不能注册官方身份。
+struct OfficialPluginCatalog {
+    struct Work: Decodable {
+        let id: PanelPluginWorkID
+        let subtitle: String
+        let subtitleEN: String
+        let keywords: [String]
+
+        var displaySubtitle: String { L10n.localized(zh: subtitle, en: subtitleEN) }
+    }
+
+    private struct Index: Decodable {
+        let version: Int
+        let works: [Work]
+    }
+
+    let entries: [PanelPluginCatalogEntry]
+    let works: [PanelPluginWorkID: Work]
+
+    static func load() throws -> Self {
+        let bundle = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
+        guard let url = bundle.url(forResource: "OfficialPlugins", withExtension: "json") else {
+            throw PanelPluginFileError.unreadable
+        }
+        return try decode(Data(contentsOf: url))
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        let index = try JSONDecoder().decode(Index.self, from: data)
+        let registered = PanelPluginCatalog.builtinEntries()
+        let byID = Dictionary(uniqueKeysWithValues: registered.map { ($0.id, $0) })
+        guard index.version == 1, index.works.count == registered.count,
+              Set(index.works.map(\.id)) == Set(byID.keys) else { throw PanelPluginFileError.invalidMetadata }
+        let entries = try index.works.map { work -> PanelPluginCatalogEntry in
+            guard let entry = byID[work.id], !work.subtitle.isEmpty, !work.subtitleEN.isEmpty else {
+                throw PanelPluginFileError.invalidMetadata
+            }
+            try entry.manifest.validate(allowReserved: true)
+            return entry
+        }
+        return Self(entries: entries, works: Dictionary(uniqueKeysWithValues: index.works.map { ($0.id, $0) }))
+    }
+}
+
 enum PanelPluginCatalog {
     /// 随应用分发的示例作品文件。只在打开插件集市时读取，面板展开路径不接触磁盘。
     static func loadSamples() throws -> [PanelPluginManifest] {

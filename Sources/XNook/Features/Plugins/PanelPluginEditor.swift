@@ -26,6 +26,7 @@ final class PanelPluginDraft {
         deadline = now
         let initial = saved ?? PanelPluginConfiguration.sample(manifest.kind, now: now)
         switch initial {
+        case .systemStatus: break
         case .dualClock(let first, let second):
             self.first = first
             self.second = second
@@ -44,6 +45,7 @@ final class PanelPluginDraft {
         case .countdown:
             return .countdown(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                               deadline: PanelPluginConfiguration.minute(deadline))
+        case .cpu, .memory, .battery, .network: return .sample(kind, now: deadline)
         }
     }
 

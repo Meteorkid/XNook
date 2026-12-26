@@ -51,6 +51,9 @@ final class OfficialPluginCatalogTests: XCTestCase {
                         "xnook.status.battery", "xnook.status.network"]
         XCTAssertEqual(works.entries.map(\.id.rawValue), expected)
         XCTAssertEqual(works.works.count, 6)
+        for entry in works.entries where entry.manifest.kind.systemMetric != nil {
+            XCTAssertEqual(entry.manifest.minimumHostVersion.description, "1.6.8")
+        }
         session.loadSamplesIfNeeded()
         await fixture.feed.restore(in: fixture.store)
         XCTAssertFalse(fixture.feed.configured)

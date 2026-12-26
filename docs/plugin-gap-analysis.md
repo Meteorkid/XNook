@@ -2,7 +2,7 @@
 
 > 下方差距表保留 2026-12-20 的历史分析。版本、目录数量、缺口与验收条件均以当时为准。
 
-## 官方目录与系统状态（本地实现）
+## macOS 1.6.8 官方目录与系统状态
 
 参考[岛仔插件仓](https://github.com/Renly1994/xiaotang-daozai-plugins)区分官方作品与社区作品的做法，XNook 在「发现」首屏列出双城时钟、项目倒计时、CPU 占用、内存、电池和网速。六款插件随应用离线分发。[`OfficialPlugins.json`](../Sources/XNook/Resources/OfficialPlugins.json) 指定顺序，主应用对照内置登记表核对全部 ID。点名称可先预览，点「添加」直接启用并显示在概览，常驻由用户另行选择。
 

@@ -170,7 +170,7 @@ struct PanelPluginVersion: Hashable, Comparable, Codable, CustomStringConvertibl
 
 /// 宿主版本来源：正式 .app 读取 Info.plist，其余场景（测试、命令行）使用当前源码版本。
 enum PanelPluginHost {
-    static let fallbackVersion = "1.6.6"
+    static let fallbackVersion = "1.6.7"
 
     static var currentVersion: PanelPluginVersion {
         let bundle = Bundle.main
@@ -179,7 +179,7 @@ enum PanelPluginHost {
            let version = PanelPluginVersion(string: raw) {
             return version
         }
-        return PanelPluginVersion(string: fallbackVersion) ?? PanelPluginVersion(major: 1, minor: 6, patch: 6)
+        return PanelPluginVersion(string: fallbackVersion) ?? PanelPluginVersion(major: 1, minor: 6, patch: 7)
     }
 }
 

@@ -1,6 +1,6 @@
 # XNook 插件作品格式与创作者指南
 
-本指南沿用 X Nook 1.6.4 的作品格式（`format: "xnook.plugin"`，`formatVersion: 1`）。社区订阅功能尚未发布。
+本指南沿用 X Nook 1.6.4 的作品格式（`format: "xnook.plugin"`，`formatVersion: 1`）。从 1.6.7 开始，可通过[签名社区目录](plugin-catalog-format.md)分发作品。
 
 X Nook 的插件作品采用**声明式配置**，文件只描述展示信息、渲染类型、默认值和能力声明。主应用使用内置的双城时钟或项目倒计时卡片渲染，作品无法执行脚本、加载动态库、运行命令或发起网络请求。
 

@@ -2,7 +2,7 @@
 
 > 下方差距表保留 2026-12-20 的历史分析。版本、目录数量、缺口与验收条件均以当时为准。
 
-## macOS 后续进展（未发布）
+## macOS 1.6.7 进展
 
 参考岛仔的[上架与更新排序、多词搜索](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/CHANGELOG.md#L242-L262)和[撤回与下架处理](https://github.com/Renly1994/xiaotang-daozai/blob/4969b24caf17b22e0da374604569694eda3d647a/spike/market_state.rs#L117-L147)，XNook 在插件集市增加了可选的[签名目录订阅](plugin-catalog-format.md)。主应用仅在用户订阅或手动刷新时通过 HTTPS 获取目录，声明式插件仍离线运行。尚未搭建官方目录服务。
 

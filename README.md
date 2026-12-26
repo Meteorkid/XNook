@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="https://www.imagentx.top/en/products/xnook">Website</a> ·
+  <a href="https://www.imagentx.top/en/products/xnook/community">Community</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/WORKFLOWS.md">Workflows</a> ·
   <a href="windows/README.md">Windows docs</a>

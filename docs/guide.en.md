@@ -1,8 +1,8 @@
 # XNook 2.0 user guide
 
-[Home](../README.md) · [简体中文](guide.zh-CN.md) · [Release notes](releases/2.0.1.md) · [Report an issue](https://github.com/Meteorkid/XNook/issues)
+[Home](../README.md) · [简体中文](guide.zh-CN.md) · [Release notes](releases/2.0.2.md) · [Report an issue](https://github.com/Meteorkid/XNook/issues)
 
-This guide covers the English interface of XNook 2.0.1 on macOS. The [Windows client](../windows/README.md) has its own releases and controls.
+This guide covers the English interface of XNook 2.0.2 on macOS. The [Windows client](../windows/README.md) has its own releases and controls.
 
 | Goal | Start here |
 | --- | --- |
@@ -29,6 +29,8 @@ Version 2.0 uses the same layout, task and plug-in storage formats as 1.6.8. Aft
 **Before downgrading to 1.6.7 or earlier**, remove any installed CPU, memory, battery and network plug-ins in a version that supports them. Disabling leaves their records in the library, which the older app cannot read. If you already downgraded, reopen the newer app to remove the four system plug-ins.
 
 ### Updating in the app
+
+**Upgrading from 2.0.1?** The previous helper can briefly mistake an app that has quit for a running instance. Use the DMG to install 2.0.2. If an update ends without reopening X Nook, open it in Applications and check the version.
 
 **Version 2.0.0 and earlier need one manual upgrade.** If you only see **Open release page**, install a release that includes **Download and Install** using the steps above.
 

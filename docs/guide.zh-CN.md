@@ -1,8 +1,8 @@
 # XNook 2.0 使用手册
 
-[仓库首页](../README_zh.md) · [English](guide.en.md) · [版本说明](releases/2.0.1.md) · [问题反馈](https://github.com/Meteorkid/XNook/issues)
+[仓库首页](../README_zh.md) · [English](guide.en.md) · [版本说明](releases/2.0.2.md) · [问题反馈](https://github.com/Meteorkid/XNook/issues)
 
-本手册以 macOS 2.0.1 的中文界面为准。Windows 客户端独立发布，操作差异见 [Windows 使用说明](../windows/README.md)。
+本手册以 macOS 2.0.2 的中文界面为准。Windows 客户端独立发布，操作差异见 [Windows 使用说明](../windows/README.md)。
 
 | 想完成什么 | 从这里开始 |
 | --- | --- |
@@ -29,6 +29,8 @@
 **准备降回 1.6.7 或更早版本时**，请先在支持系统状态的版本里移除 CPU、内存、电池和网速插件。仅停用仍会留下旧版无法识别的配置。若已经降级且插件库无法打开，可回到新版移除这些插件后再试。
 
 ### 在应用内更新
+
+**从 v2.0.1 升级时**，旧助手有可能在旧应用退出后误判为仍在运行。建议本次手动安装 2.0.2。若提示“未能确认启动状态”，先从「应用程序」重新打开并检查版本。
 
 如果当前版本只有「打开发布页」，请先按上面的步骤手动安装一次带有「下载并安装」的正式版。**v2.0.0 及更早版本仍需这一步。**
 

@@ -36,13 +36,14 @@
 
 | 平台 | 下载 | 适用环境 |
 | --- | --- | --- |
-| macOS 2.0.1 正式版 | [XNook-2.0.1.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt) | Apple Silicon，macOS 14 或更高版本 |
+| macOS 2.0.1 正式版 · 7.7 MiB | [XNook-2.0.1.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt) | Apple Silicon，macOS 14 或更高版本 |
 | Windows 0.5.1 预发布 | [x64 安装包](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [校验文件与 SBOM](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 或更高版本，WebView2 |
 
 <details>
-<summary>SHA-256 · Windows 0.5.1</summary>
+<summary>SHA-256 · macOS 2.0.1 / Windows 0.5.1</summary>
 
 ```text
+bed2fdb6b1f1782a287590d21e017141d982daf0439329e8c7480e59108120c7  XNook-2.0.1.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 

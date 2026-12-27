@@ -36,8 +36,18 @@
 
 | 平台 | 下载 | 适用环境 |
 | --- | --- | --- |
-| macOS 2.0.0 正式版 | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon，macOS 14 或更高版本 |
+| macOS 2.0.0 正式版 · 7.5 MiB | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon，macOS 14 或更高版本 |
 | Windows 0.5.1 预发布 | [x64 安装包](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [校验文件与 SBOM](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 或更高版本，WebView2 |
+
+<details>
+<summary>SHA-256 · macOS 2.0.0 / Windows 0.5.1</summary>
+
+```text
+e500dd8089e00a79ef0197dd3b35e691cda726e460c4dcf55620b4f31aaaf75b  XNook-2.0.0.dmg
+0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
+```
+
+</details>
 
 **从 1.6.8 升级**　2.0 将 1.x 的六组件、NookFlow 和插件体系作为一个完整版本发布，补齐中英文操作手册和示例。已有布局、任务、插件和常驻选择继续沿用。详细差异见 [2.0 版本说明](docs/releases/2.0.0.md)。
 

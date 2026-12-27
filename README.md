@@ -36,8 +36,18 @@ Drop a presentation into the tray before a meeting. Start a task from the calend
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS 2.0.0 stable | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon, macOS 14 or later |
+| macOS 2.0.0 stable · 7.5 MiB | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon, macOS 14 or later |
 | Windows 0.5.1 pre-release | [x64 installer](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [Checksums and SBOMs](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 or later, WebView2 |
+
+<details>
+<summary>SHA-256 · macOS 2.0.0 / Windows 0.5.1</summary>
+
+```text
+e500dd8089e00a79ef0197dd3b35e691cda726e460c4dcf55620b4f31aaaf75b  XNook-2.0.0.dmg
+0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
+```
+
+</details>
 
 **Coming from 1.6.8?** Version 2.0 brings the 1.x panel, NookFlow and plug-in features together with bilingual instructions, examples and a new screenshot guide. Your existing layouts, tasks, plug-ins and pin carry over. See [what changed in 2.0](docs/releases/2.0.0.md).
 

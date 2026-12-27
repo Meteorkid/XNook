@@ -1,8 +1,8 @@
 # 注意：版本号应与 VERSION 文件保持一致
 # 更新步骤：1. 修改 VERSION 文件 2. 构建 DMG 3. 更新此文件的 version 和 sha256
 cask "x-nook" do
-  version "2.0.1"
-  sha256 "bed2fdb6b1f1782a287590d21e017141d982daf0439329e8c7480e59108120c7"
+  version "2.0.2"
+  sha256 "84dd6bde32c8b0797a0d5dc3f18303b36517b153b3d51142b7112d8639821de4"
 
   url "https://github.com/Meteorkid/XNook/releases/download/v#{version}/XNook-#{version}.dmg",
       verified: "github.com/Meteorkid/XNook/"

@@ -36,13 +36,14 @@ Drop a presentation into the tray before a meeting. Start a task from the calend
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS 2.0.2 stable | [XNook-2.0.2.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.2/XNook-2.0.2.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt) | Apple Silicon, macOS 14 or later |
+| macOS 2.0.2 stable · 7.7 MiB | [XNook-2.0.2.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.2/XNook-2.0.2.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.2/SHA256SUMS-2.0.2.txt) | Apple Silicon, macOS 14 or later |
 | Windows 0.5.1 pre-release | [x64 installer](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [Checksums and SBOMs](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 or later, WebView2 |
 
 <details>
-<summary>SHA-256 · Windows 0.5.1</summary>
+<summary>SHA-256 · macOS 2.0.2 / Windows 0.5.1</summary>
 
 ```text
+84dd6bde32c8b0797a0d5dc3f18303b36517b153b3d51142b7112d8639821de4  XNook-2.0.2.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 

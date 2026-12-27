@@ -37,7 +37,7 @@ func showFailure(restored: Bool) {
 
 let launcher = AppRelaunch(identifier: UpdatePackage.identifier)
 do {
-    if let outcome = try transaction.waitForExitAndActivate(parent: oldPID, isRunning: { launcher.isRunning },
+    if let outcome = try transaction.waitForExitAndActivate(parent: oldPID, runningPIDs: { launcher.runningPIDs },
                                                             launch: launcher.launch),
        outcome != .updated {
         showFailure(restored: outcome == .restored)

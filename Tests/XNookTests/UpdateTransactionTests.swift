@@ -47,6 +47,20 @@ final class UpdateTransactionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: update.workspace.path))
     }
 
+    func testHandoffWaitsForTerminatedParentToDisappearFromLaunchServices() {
+        let predecessor = pid_t.max
+        var replies: [[pid_t]] = [[predecessor], [predecessor], []]
+        let ready = UpdateTransaction.waitForPreviousExit(predecessor, timeout: 1) {
+            replies.isEmpty ? [] : replies.removeFirst()
+        }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(replies.isEmpty)
+        XCTAssertFalse(UpdateTransaction.waitForPreviousExit(predecessor, timeout: 0) { [predecessor] })
+        XCTAssertFalse(UpdateTransaction.waitForPreviousExit(predecessor) { [predecessor, getpid()] })
+        XCTAssertFalse(UpdateTransaction.waitForPreviousExit(predecessor) { [getpid()] })
+        XCTAssertFalse(UpdateTransaction.waitForPreviousExit(getpid(), timeout: 0) { [] })
+    }
+
     func testNoReplacementWhileAnApplicationStillOwnsThePath() throws {
         XCTAssertEqual(update.activate(validate: validate, isRunning: { true }) { _ in
             XCTFail("No duplicate launch")

@@ -23,6 +23,8 @@ let package = Package(
         ),
         // 远端主线授权核心：App 运行时使用，经 1.3.26–1.3.30 正式发布验证。
         .target(name: "MeteorLicenseCore", path: "Sources/MeteorLicenseCore"),
+        .target(name: "XNookUpdateKit"),
+        .executableTarget(name: "XNookUpdateHelper", dependencies: ["XNookUpdateKit"]),
         // 本地授权核心：仅供 licensegen 发码工具使用，不参与 App 运行时。
         .target(
             name: "XNookLicenseCore",
@@ -30,7 +32,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "XNook",
-            dependencies: ["MeteorLicenseCore", "CMediaRemote"],
+            dependencies: ["MeteorLicenseCore", "CMediaRemote", "XNookUpdateKit"],
             path: "Sources/XNook",
             resources: [
                 .copy("Resources/MediaRemoteBridge/run.pl"),
@@ -47,7 +49,7 @@ let package = Package(
         ),
         .testTarget(
             name: "XNookTests",
-            dependencies: ["XNook"],
+            dependencies: ["XNook", "XNookUpdateKit"],
             path: "Tests/XNookTests"
         ),
         .testTarget(

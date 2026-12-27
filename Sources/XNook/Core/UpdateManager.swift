@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import XNookUpdateKit
 
 @MainActor
 @Observable
@@ -10,9 +11,11 @@ final class UpdateManager {
     struct ReleaseInfo: Codable, Equatable {
         let tagName: String
         let htmlURL: URL
-        let publishedAt: Date
+        let publishedAt: Date?
         let assets: [Asset]
         let body: String?
+        var isDraft: Bool? = nil
+        var isPrerelease: Bool? = nil
 
         struct Asset: Codable, Equatable {
             let name: String
@@ -30,6 +33,8 @@ final class UpdateManager {
             case publishedAt = "published_at"
             case assets
             case body
+            case isDraft = "draft"
+            case isPrerelease = "prerelease"
         }
 
         var normalizedVersion: String {
@@ -38,6 +43,12 @@ final class UpdateManager {
 
         var dmgURL: URL? {
             assets.first(where: { $0.name.hasSuffix(".dmg") })?.browserDownloadURL
+        }
+
+        var officialRelease: OfficialReleases? {
+            guard isDraft != true, isPrerelease != true, let release = OfficialReleases(tag: tagName),
+                  htmlURL == release.page else { return nil }
+            return release
         }
     }
 
@@ -56,11 +67,10 @@ final class UpdateManager {
         return decoder
     }()
 
-    private static let latestReleaseURL = URL(string: "https://api.github.com/repos/meteorkid/XNook/releases/latest")!
-
     var state: State = .idle
     var latestRelease: ReleaseInfo?
     var lastCheckedAt: Date?
+    let currentVersion: String
 
     /// 是否开启自动检查更新
     var autoCheckForUpdates: Bool {
@@ -68,11 +78,21 @@ final class UpdateManager {
         set { UserDefaults.standard.set(newValue, forKey: "autoCheckForUpdates") }
     }
 
-    @ObservationIgnored private let fetchReleaseData: ReleaseFetcher
+    @ObservationIgnored private let fetchRelease: () async throws -> ReleaseInfo
     @ObservationIgnored private var autoCheckTimer: Timer?
+    @ObservationIgnored private var pending: UpdateTransaction?
+    @ObservationIgnored private var activeInstall: UUID?
+    private var preparation: Task<UpdateTransaction, Error>?
 
-    init(fetchReleaseData: @escaping ReleaseFetcher = UpdateManager.fetchLatestReleaseData) {
-        self.fetchReleaseData = fetchReleaseData
+    init(currentVersion: String? = nil, fetchReleaseData: ReleaseFetcher? = nil) {
+        let bundled = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        self.currentVersion = Self.normalize(version: currentVersion ?? bundled ?? "0.0.0")
+        self.fetchRelease = {
+            if let fetchReleaseData {
+                return try Self.githubReleaseDecoder.decode(ReleaseInfo.self, from: await fetchReleaseData())
+            }
+            return try await OfficialReleases.latest()
+        }
         // 注册默认设置
         UserDefaults.standard.register(defaults: [
             "autoCheckForUpdates": true
@@ -104,11 +124,6 @@ final class UpdateManager {
         autoCheckTimer = nil
     }
 
-    var currentVersion: String {
-        let rawVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-        return Self.normalize(version: rawVersion)
-    }
-
     nonisolated static func normalize(version: String) -> String {
         let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = trimmed.first, first == "v" || first == "V" else {
@@ -135,12 +150,88 @@ final class UpdateManager {
         return false
     }
 
+    var isBusy: Bool {
+        switch state {
+        case .checking, .installing: return true
+        default: return false
+        }
+    }
+
+    var availableUpdate: OfficialReleases? {
+        guard let release = latestRelease?.officialRelease,
+              Self.isRemoteVersionNewer(release.version, than: currentVersion) else { return nil }
+        return release
+    }
+
+    var releasePage: URL {
+        latestRelease?.officialRelease?.page ?? OfficialReleases.latestPage
+    }
+
+    var canCancelUpdate: Bool { preparation != nil && pending == nil }
+
+    func cancelUpdate() {
+        preparation?.cancel()
+    }
+
+    func installUpdate(prepare: @escaping UpdateInstaller.Prepare = UpdateInstaller.prepare,
+                       requestExit: @MainActor () -> Void = { NSApp.terminate(nil) }) async {
+        guard !isBusy, let release = availableUpdate else { return }
+        let token = UUID()
+        activeInstall = token
+        state = .installing(stage: UpdateInstaller.Stage.checksum.title)
+        let report: UpdateInstaller.Progress = { [weak self] step in
+            Task { @MainActor in
+                guard let self, self.activeInstall == token, self.pending == nil else { return }
+                self.state = .installing(stage: step.title)
+            }
+        }
+        let task = Task { [currentVersion] in try await prepare(release, currentVersion, report) }
+        preparation = task
+        defer { activeInstall = nil; preparation = nil }
+        do {
+            let plan = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            guard !task.isCancelled else {
+                plan.discardCandidate()
+                throw CancellationError()
+            }
+            pending = plan
+            state = .installing(stage: UpdateInstaller.Stage.restart.title)
+            requestExit()
+        } catch {
+            if task.isCancelled, (error as? UpdateFailure) != .imageDetach {
+                state = .updateAvailable(version: release.version)
+            } else {
+                state = .failed(message: UpdateInstaller.failureMessage(error))
+            }
+        }
+    }
+
+    /// 只允许从正常退出流程交给更新助手。笔记保存失败时不提供丢弃草稿的捷径。
+    func finishUpdateBeforeQuit(notesSaved: Bool, handOff: (UpdateTransaction) throws -> Void = { try $0.approveExit() }) -> Bool? {
+        guard case .installing = state else { return nil }
+        guard let plan = pending else { return false }
+        pending = nil
+        if notesSaved {
+            do {
+                try handOff(plan)
+                return true
+            } catch {
+                state = .failed(message: UpdateInstaller.failureMessage(error))
+            }
+        } else {
+            state = .failed(message: L10n.notesSaveFailed)
+        }
+        plan.discardCandidate()
+        return false
+    }
+
     func checkForUpdates() async {
+        guard !isBusy else { return }
         state = .checking
 
         do {
-            let data = try await fetchReleaseData()
-            let release = try Self.githubReleaseDecoder.decode(ReleaseInfo.self, from: data)
+            let release = try await fetchRelease()
+            try Task.checkCancellation()
             applyCheckResult(release)
         } catch is CancellationError {
             state = .idle
@@ -148,7 +239,7 @@ final class UpdateManager {
             state = .idle
         } catch {
             latestRelease = nil
-            state = .failed(message: L10n.updateCheckFailed)
+            state = .failed(message: Self.message(for: error))
             lastCheckedAt = Date()
         }
     }
@@ -187,16 +278,18 @@ final class UpdateManager {
         return parts
     }
 
-    private static func fetchLatestReleaseData() async throws -> Data {
-        var request = URLRequest(url: latestReleaseURL)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("X-Nook", forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
+    private static func message(for error: Error) -> String {
+        if case OfficialReleases.Failure.rateLimited = error {
+            return L10n.localized(zh: "GitHub 暂时限制请求，请稍后重试或打开发布页。", en: "GitHub is rate limiting requests. Try later or open Releases.")
         }
-        return data
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet, .networkConnectionLost:
+            return L10n.localized(zh: "网络已断开，连接后请重试。", en: "You’re offline. Reconnect and try again.")
+        case .timedOut:
+            return L10n.localized(zh: "连接 GitHub 超时，请稍后重试。", en: "GitHub timed out. Please try again.")
+        default:
+            return L10n.updateCheckFailed
+        }
     }
 
 }

@@ -1,8 +1,123 @@
 import XCTest
+import XNookUpdateKit
 @testable import XNook
 
 @MainActor
 final class UpdateManagerTests: XCTestCase {
+    func testCancellingAnUpdateNeverRequestsExitAndAllowsRetry() async throws {
+        let manager = UpdateManager(currentVersion: "2.0.0")
+        let release = try XCTUnwrap(OfficialReleases(tag: "v2.0.1"))
+        manager.applyCheckResult(.init(tagName: release.tag, htmlURL: release.page, publishedAt: nil, assets: [], body: nil))
+        let started = expectation(description: "download started")
+        let attempt = Task {
+            await manager.installUpdate(prepare: { _, _, _ in
+                started.fulfill()
+                try await Task.sleep(for: .seconds(5))
+                throw UpdateFailure.staging
+            }, requestExit: { XCTFail("Cancel must keep the old app open") })
+        }
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertTrue(manager.canCancelUpdate)
+        manager.cancelUpdate()
+        await attempt.value
+        XCTAssertFalse(manager.canCancelUpdate)
+        XCTAssertEqual(manager.state, .updateAvailable(version: "2.0.1"))
+    }
+
+    func testOnlyNewerOfficialReleaseCanRequestExitAndOnlyOnce() async throws {
+        let manager = UpdateManager(currentVersion: "2.0.0")
+        let release = try XCTUnwrap(OfficialReleases(tag: "v2.0.1"))
+        var prepares = 0
+        var exits = 0
+        let prepare: UpdateInstaller.Prepare = { remote, installed, _ in
+            prepares += 1
+            XCTAssertEqual(remote, release)
+            XCTAssertEqual(installed, "2.0.0")
+            return UpdateTransaction(application: FileManager.default.temporaryDirectory.appendingPathComponent("X Nook.app"),
+                                     installedVersion: installed, targetVersion: remote.version)
+        }
+        for (tag, page) in [("v2.0.0", "https://github.com/Meteorkid/XNook/releases/tag/v2.0.0"),
+                            ("v1.6.8", "https://github.com/Meteorkid/XNook/releases/tag/v1.6.8"),
+                            (release.tag, "https://example.org/\(release.tag)")] {
+            manager.applyCheckResult(.init(tagName: tag, htmlURL: URL(string: page)!, publishedAt: nil, assets: [], body: nil))
+            XCTAssertNil(manager.availableUpdate)
+            await manager.installUpdate(prepare: prepare, requestExit: { exits += 1 })
+        }
+        XCTAssertEqual(prepares, 0)
+        manager.applyCheckResult(.init(tagName: release.tag, htmlURL: release.page, publishedAt: nil, assets: [], body: nil))
+        for _ in 0..<2 { await manager.installUpdate(prepare: prepare, requestExit: { exits += 1 }) }
+        XCTAssertEqual(prepares, 1)
+        XCTAssertEqual(exits, 1)
+        XCTAssertEqual(manager.finishUpdateBeforeQuit(notesSaved: true) { plan in
+            XCTAssertEqual(plan.targetVersion, "2.0.1")
+        }, true)
+    }
+
+    func testPreparationOrHelperFailureKeepsCurrentProcessAndAllowsRetry() async throws {
+        let manager = UpdateManager(currentVersion: "2.0.0")
+        let release = try XCTUnwrap(OfficialReleases(tag: "v2.0.1"))
+        manager.applyCheckResult(.init(tagName: release.tag, htmlURL: release.page, publishedAt: nil, assets: [], body: nil))
+        await manager.installUpdate(prepare: { _, _, _ in throw UpdateFailure.backup },
+                                    requestExit: { XCTFail("A failed backup must not request termination") })
+        guard case .failed = manager.state else { return XCTFail("Backup failure must be visible") }
+        XCTAssertEqual(manager.availableUpdate, release)
+        await manager.installUpdate(prepare: { remote, installed, _ in
+            UpdateTransaction(application: FileManager.default.temporaryDirectory.appendingPathComponent("X Nook.app"),
+                              installedVersion: installed, targetVersion: remote.version)
+        }, requestExit: {})
+        XCTAssertEqual(manager.finishUpdateBeforeQuit(notesSaved: true) { _ in throw UpdateFailure.helper }, false)
+        XCTAssertFalse(manager.isBusy)
+        XCTAssertEqual(manager.availableUpdate, release)
+    }
+
+    func testOfflineAndRateLimitErrorsOfferManualReleasePage() async {
+        for error: Error in [URLError(.notConnectedToInternet), URLError(.timedOut), OfficialReleases.Failure.rateLimited] {
+            let manager = UpdateManager(fetchReleaseData: { throw error })
+            await manager.checkForUpdates()
+            guard case let .failed(message) = manager.state else { return XCTFail("No actionable error") }
+            XCTAssertNotEqual(message, L10n.updateCheckFailed)
+            XCTAssertNil(manager.availableUpdate)
+            XCTAssertEqual(manager.releasePage, OfficialReleases.latestPage)
+        }
+    }
+
+    func testPreparedUpdateIsCancelledWhenNotesCannotBeSaved() async throws {
+        let manager = UpdateManager()
+        let release = try XCTUnwrap(OfficialReleases(tag: "v99.0.1"))
+        manager.applyCheckResult(.init(tagName: release.tag, htmlURL: release.page,
+                                       publishedAt: nil, assets: [], body: nil))
+        var exitRequested = false
+        await manager.installUpdate(prepare: { remote, installed, _ in
+            UpdateTransaction(application: FileManager.default.temporaryDirectory.appendingPathComponent("X Nook.app"),
+                              installedVersion: installed, targetVersion: remote.version)
+        }, requestExit: { exitRequested = true })
+        XCTAssertTrue(exitRequested)
+        XCTAssertTrue(manager.isBusy)
+        let shouldExit = manager.finishUpdateBeforeQuit(notesSaved: false) { _ in
+            XCTFail("Saving failed. No installation helper may run.")
+        }
+        XCTAssertEqual(shouldExit, false)
+        XCTAssertFalse(manager.isBusy)
+        XCTAssertNil(manager.finishUpdateBeforeQuit(notesSaved: true))
+        XCTAssertEqual(manager.latestRelease?.tagName, "v99.0.1")
+    }
+
+    func testMenuAndAutomaticCheckCannotLaunchDuplicateRequests() async {
+        var calls = 0
+        var firstRequest: CheckedContinuation<Void, Never>?
+        let manager = UpdateManager(fetchReleaseData: {
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { firstRequest = $0 } }
+            return Data(#"{"tag_name":"v2.0.0","html_url":"https://github.com/Meteorkid/XNook/releases/tag/v2.0.0","published_at":"2026-12-27T00:00:00Z","assets":[]}"#.utf8)
+        })
+        let first = Task { await manager.checkForUpdates() }
+        while firstRequest == nil { await Task.yield() }
+        await manager.checkForUpdates()
+        firstRequest?.resume()
+        await first.value
+        XCTAssertEqual(calls, 1)
+    }
+
     func testParsesGitHubReleasePayload() throws {
         let data = #"{"tag_name":"v1.2.6","html_url":"https://example.com/release","published_at":"2026-04-14T12:00:00Z","assets":[]}"#.data(using: .utf8)!
         let release = try UpdateManager.githubReleaseDecoder.decode(UpdateManager.ReleaseInfo.self, from: data)

@@ -2,6 +2,7 @@ import SwiftUI
 import ServiceManagement
 import AppKit
 import EventKit
+import XNookUpdateKit
 
 // MARK: - 设置视图
 
@@ -950,7 +951,7 @@ struct SettingsView: View {
             section("X Nook") {
                 card {
                     row(L10n.version) {
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                        Text(updateManager.currentVersion)
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
                     }
@@ -970,13 +971,40 @@ struct SettingsView: View {
             section(L10n.sectionUpdates) {
                 card {
                     row(L10n.statusLabel, subtitle: updateStatusDetailText) {
-                        StatusPill(title: updateStatusText, color: updateStatusColor)
+                        HStack(spacing: 8) {
+                            if updateManager.isBusy {
+                                ProgressView().controlSize(.small)
+                            }
+                            StatusPill(title: updateStatusText, color: updateStatusColor)
+                        }
                     }
                     dividerLine
-                    row(L10n.latestRelease) {
-                        Text(updateLatestReleaseText)
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                    if let update = updateManager.availableUpdate {
+                        row("X Nook \(update.version)", subtitle: L10n.installUpdateDesc) {
+                            if updateManager.canCancelUpdate {
+                                Button(L10n.localized(zh: "取消更新", en: "Cancel Update")) {
+                                    updateManager.cancelUpdate()
+                                }
+                                .controlSize(.small)
+                                .accessibilityIdentifier("cancelUpdate")
+                            } else {
+                                Button(L10n.installUpdate) {
+                                    Task { await updateManager.installUpdate() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .fixedSize()
+                                .disabled(updateManager.isBusy)
+                                .accessibilityIdentifier("installUpdate")
+                                .expandedPanelDebugFrame(id: "installUpdate")
+                            }
+                        }
+                    } else {
+                        row(L10n.latestRelease) {
+                            Text(updateLatestReleaseText)
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
                     }
                     dividerLine
                     row(L10n.lastChecked) {
@@ -1010,14 +1038,22 @@ struct SettingsView: View {
                         }
                         .font(.system(size: 12))
                         .buttonStyle(.bordered)
-                        .disabled(isCheckingForUpdates)
+                        .disabled(updateManager.isBusy)
                     }
-                    if let releaseURL = updateManager.latestRelease?.htmlURL {
+                    dividerLine
+                    settingRow(L10n.openLatestRelease, id: "openLatestRelease",
+                               description: L10n.openLatestReleaseDesc) {
+                        Button(L10n.open) {
+                            NSWorkspace.shared.open(updateManager.releasePage)
+                        }
+                        .font(.system(size: 12))
+                        .buttonStyle(.bordered)
+                    }
+                    if FileManager.default.fileExists(atPath: UpdateTransaction.backups.path) {
                         dividerLine
-                        settingRow(L10n.openLatestRelease, id: "openLatestRelease",
-                                  description: L10n.openLatestReleaseDesc) {
+                        row(L10n.localized(zh: "旧版备份", en: "Previous versions")) {
                             Button(L10n.open) {
-                                NSWorkspace.shared.open(releaseURL)
+                                NSWorkspace.shared.open(UpdateTransaction.backups)
                             }
                             .font(.system(size: 12))
                             .buttonStyle(.bordered)
@@ -1173,13 +1209,6 @@ struct SettingsView: View {
         ) ? L10n.quietHoursActive : L10n.quietHoursInactive
     }
 
-    private var isCheckingForUpdates: Bool {
-        if case .checking = updateManager.state {
-            return true
-        }
-        return false
-    }
-
     private var updateLatestReleaseText: String {
         updateManager.latestRelease?.normalizedVersion ?? L10n.notCheckedYet
     }
@@ -1188,11 +1217,12 @@ struct SettingsView: View {
         guard let lastCheckedAt = updateManager.lastCheckedAt else {
             return L10n.notCheckedYet
         }
-        return lastCheckedAt.formatted(date: .abbreviated, time: .shortened)
+        let locale = Locale(identifier: L10n.isChinese ? "zh_CN" : "en_US")
+        return lastCheckedAt.formatted(.dateTime.locale(locale).year().month().day().hour().minute())
     }
 
     private var updateCheckButtonTitle: String {
-        isCheckingForUpdates ? L10n.checkForUpdatesButtonChecking : L10n.checkForUpdates
+        updateManager.state == .checking ? L10n.checkForUpdatesButtonChecking : L10n.checkForUpdates
     }
 
     private var updateStatusText: String {
@@ -1206,7 +1236,7 @@ struct SettingsView: View {
         case .updateAvailable(let version):
             return L10n.updateStatusAvailable(version)
         case .installing(let stage):
-            return L10n.updateInstalling(stage)
+            return stage
         case .failed:
             return L10n.updateStatusFailed
         }
@@ -1216,8 +1246,6 @@ struct SettingsView: View {
         switch updateManager.state {
         case .failed(let message):
             return message
-        case .updateAvailable(let version):
-            return L10n.updateStatusAvailable(version)
         case .installing:
             return L10n.updateInstallingDetail
         default:
@@ -1231,7 +1259,7 @@ struct SettingsView: View {
             return .red
         case .updateAvailable:
             return .orange
-        case .checking:
+        case .checking, .installing:
             return .blue
         default:
             return .secondary

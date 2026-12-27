@@ -83,7 +83,7 @@ struct SettingsSearchEntry: Identifiable, Equatable {
         .init(id: "showTaskInboxShortcut", pane: .display, title: L10n.showTaskInboxShortcut, keywords: "待办 待办入口 待办0 收件箱 概览待办 隐藏 开关 task inbox shortcut overview hide show"),
         .init(id: "nookFlowHistoryDisplayLimit", pane: .display, title: L10n.nookFlowHistoryDisplayLimit, keywords: "任务历史 数量 nookflow history limit count"),
         .init(id: "autoCheckForUpdates", pane: .about, title: L10n.autoCheckForUpdates, keywords: "自动检查更新 automatic check update"),
-        .init(id: "checkForUpdates", pane: .about, title: L10n.checkForUpdates, keywords: "检查更新 check update"),
+        .init(id: "checkForUpdates", pane: .about, title: L10n.checkForUpdates, keywords: "检查更新 下载 安装 新版本 备份 回退 GitHub check update download install backup release"),
         .init(id: "claudeCompletionEnabled", pane: .integration, title: L10n.claudeCompletion, keywords: "Claude Code AI 人工智能 完成提示 stop hook completion notification")
     ] }
 

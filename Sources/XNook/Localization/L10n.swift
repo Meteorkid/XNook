@@ -298,7 +298,9 @@ enum L10n {
     static var updateStatusChecking: String { localized(zh: "检查中", en: "Checking") }
     static var updateStatusUpToDate: String { localized(zh: "已是最新", en: "Up to date") }
     static var updateStatusFailed: String { localized(zh: "检查失败", en: "Failed") }
-    static var updateCheckFailed: String { localized(zh: "无法检查更新。", en: "Unable to check for updates.") }
+    static var updateCheckFailed: String { localized(
+        zh: "未能获取正式版信息，请重试或打开 GitHub 发布页。",
+        en: "Could not load release information. Retry or open GitHub Releases.") }
     static var checkForUpdatesButtonChecking: String { localized(zh: "检查中…", en: "Checking...") }
     static func updateStatusAvailable(_ version: String) -> String {
         localized(zh: "发现新版本 \(version)", en: "Version \(version) available")
@@ -306,14 +308,10 @@ enum L10n {
     static func malformedReleaseVersion(_ version: String) -> String {
         localized(zh: "发布版本号格式无效：\(version)", en: "Malformed release version: \(version)")
     }
-    static var installUpdate: String { localized(zh: "安装更新", en: "Install Update") }
+    static var installUpdate: String { localized(zh: "下载并安装", en: "Download and Install") }
     static var installUpdateDesc: String { localized(
-        zh: "下载并安装最新版本，安装完成后应用将自动重启。",
-        en: "Download and install the latest version. The app will restart after installation.") }
-    static var install: String { localized(zh: "安装", en: "Install") }
-    static func updateInstalling(_ stage: String) -> String {
-        localized(zh: "安装中（\(stage)）", en: "Installing (\(stage))")
-    }
+        zh: "校验后备份旧版，安装完成后自动重启 X Nook。",
+        en: "X Nook verifies the update, backs up the current app and restarts.") }
     static var updateInstallingDetail: String {
         localized(zh: "正在下载并安装更新，请勿关闭应用。", en: "Downloading and installing update. Please do not close the app.")
     }

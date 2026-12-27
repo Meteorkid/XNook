@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var discardsPendingNotesOnTermination = false
     let themeManager = ThemeManager()
     let updateManager = UpdateManager()
+    private let settingsNavigation = SettingsSearchState()
     let activityCoordinator = PanelActivityCoordinator(
         onPresent: { event in
             if event.source == "calendar" { CalendarReminderManager.shared.playDueReminderSound() }
@@ -229,7 +230,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         discardsPendingNotesOnTermination = false
-        guard notesManagerForTermination?.prepareForTermination() != false else {
+        let saved = notesManagerForTermination?.prepareForTermination() != false
+        if let shouldQuit = updateManager.finishUpdateBeforeQuit(notesSaved: saved) {
+            if !shouldQuit { openPreferencesFromNotification() }
+            return shouldQuit ? .terminateNow : .terminateCancel
+        }
+        guard saved else {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = L10n.notesStorageWarning
@@ -540,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func makeSettingsContent() -> some View {
         SettingsView(
+            search: settingsNavigation,
             claudeReceiver: claudeCompletionReceiver,
             globalPanelShortcut: globalPanelShortcut
         )
@@ -604,11 +611,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openPreferencesFromNotification() {
+        settingsNavigation.selectPane(.about)
         openPreferences()
     }
 
     @objc private func checkForUpdates() {
-        openPreferences()
+        openPreferencesFromNotification()
         // 打开设置后自动检查更新
         Task { @MainActor in
             await updateManager.checkForUpdates()
@@ -630,20 +638,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 刷新更新菜单项
     private func refreshUpdateMenuItem() {
         // 找到更新菜单项并更新标题
-        if let menu = statusItem?.menu {
-            for item in menu.items {
-                if item.title == L10n.checkForUpdates || item.title == L10n.checkForUpdatesButtonChecking {
-                    switch updateManager.state {
-                    case .checking:
-                        item.title = L10n.checkForUpdatesButtonChecking
-                    case .updateAvailable(let version):
-                        item.title = "Update Available: \(version)"
-                    default:
-                        item.title = L10n.checkForUpdates
-                    }
-                    break
-                }
-            }
+        guard let item = statusItem?.menu?.items.first(where: { $0.action == #selector(checkForUpdates) }) else { return }
+        switch updateManager.state {
+        case .checking: item.title = L10n.checkForUpdatesButtonChecking
+        case .updateAvailable(let version): item.title = L10n.updateStatusAvailable(version)
+        case .installing(let stage): item.title = stage
+        default: item.title = L10n.checkForUpdates
         }
     }
 

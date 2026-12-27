@@ -33,6 +33,7 @@ cp "Sources/XNook/Resources/OfficialPlugins.json" "${RESOURCES}/OfficialPlugins.
 
 # Copy executable
 cp "${BUILD_DIR}/release/XNook" "${MACOS}/${APP_NAME}"
+cp "${BUILD_DIR}/release/XNookUpdateHelper" "${MACOS}/XNookUpdateHelper"
 
 # MediaRemote 桥接：由 /usr/bin/perl 加载的动态库与脚本。
 # ad-hoc 签名的 app 进程读取 MediaRemote 会被系统返回空，
@@ -123,8 +124,8 @@ if [[ "${XNOOK_SIGN_ADHOC:-0}" != "1" && -f "${SIGN_KEYCHAIN}" ]]; then
 fi
 
 SIGN_ARGS=(--force --deep --entitlements "${ENTITLEMENTS}")
-if [[ "${XNOOK_ENABLE_HARDENED_RUNTIME:-0}" == "1" ]]; then
-    # Opt-in switch to validate the bundle behaves under Hardened Runtime.
+if [[ "${XNOOK_ENABLE_HARDENED_RUNTIME:-${XNOOK_BUILD_DMG:-0}}" == "1" ]]; then
+    # App 内更新只接受开启 Hardened Runtime 的正式发行包。
     SIGN_ARGS+=(--options runtime)
 fi
 
@@ -150,6 +151,12 @@ echo "If /Applications/X Nook.app is already running, use: open -n '${APP_BUNDLE
 # 打包 DMG（可选，用于发布）
 if [[ "${XNOOK_BUILD_DMG:-0}" == "1" ]]; then
     echo ""
+    if [[ "${XNOOK_LOCAL_TEST_DMG:-0}" != "1" ]]; then
+        "${MACOS}/XNookUpdateHelper" --verify-release "${VERSION}" || {
+            echo "Release validation failed. Check the publisher certificate, runtime, version and clean source commit." >&2
+            exit 1
+        }
+    fi
     echo "==> Packaging DMG..."
 
     # 规范化版本号：去掉预发布后缀（如 -beta, -rc1）用于 DMG 文件名
@@ -178,11 +185,17 @@ if [[ "${XNOOK_BUILD_DMG:-0}" == "1" ]]; then
     SHA256=$(shasum -a 256 "${DMG_PATH}" | awk '{print $1}')
 
     echo ""
+    CHECKSUM_PATH="${BUILD_DIR}/SHA256SUMS-${NORMALIZED_VERSION}.txt"
+    printf '%s  %s\n' "${SHA256}" "${DMG_FILENAME}" > "${CHECKSUM_PATH}"
     echo "DMG created:"
     echo "  File:   ${DMG_PATH}"
     echo "  Size:   $(du -h "${DMG_PATH}" | cut -f1)"
     echo "  SHA256: ${SHA256}"
     echo ""
+    if [[ "${XNOOK_LOCAL_TEST_DMG:-0}" == "1" ]]; then
+        echo "Local test image only. Do not publish."
+        exit 0
+    fi
     echo "To upload to GitHub release:"
-    echo "  gh release upload v${VERSION} ${DMG_PATH}"
+    printf '  gh release upload %q %q %q\n' "v${VERSION}" "${DMG_PATH}" "${CHECKSUM_PATH}"
 fi

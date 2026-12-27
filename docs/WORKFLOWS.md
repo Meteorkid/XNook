@@ -15,6 +15,35 @@ codesign --verify --deep --strict "$XNOOK_BUILD_DIR/X Nook.app"
 
 点击药丸或双指下滑展开。悬停展开默认关闭，可在设置中开启。顶部“概览”显示任务与常用工具；选择工具标签进入完整详情，窄面板改用下拉导航。面板宽度变化时自动调整列数，最大高度只限制视口，内容仍可滚动访问。
 
+## 应用内更新与发行包
+
+「设置 → 关于」先读取 GitHub 最新正式版链接指向的版本标签，失败后尝试 GitHub API。自动检查只读取版本。用户选择「下载并安装」后，客户端按 `v主版本.次版本.修订号` 定位同版本安装包和校验清单。安装路径仅支持 `/Applications/X Nook.app` 或 `~/Applications/X Nook.app`，需要能在对应目录创建暂存文件。
+
+发布前在干净提交上运行以下命令。需配置上述授权公钥和正式签名身份，打包脚本会先调用签名包中的助手执行客户端同等校验。使用 `XNOOK_LOCAL_TEST_DMG=1` 的开发镜像仅供本机测试，不可上传。更换发布证书前应先部署信任迁移方案。
+
+```sh
+export XNOOK_BUILD_DIR="$(mktemp -d)"
+XNOOK_BUILD_DMG=1 ./build-app.sh
+(cd "$XNOOK_BUILD_DIR" && shasum -a 256 -c SHA256SUMS-*.txt)
+```
+
+核对 `XNook-版本号.dmg` 和 `SHA256SUMS-版本号.txt` 一同上传到同一正式标签。DMG 的版本、签名身份、Hardened Runtime、构建提交及应用标识均须符合客户端要求。临时签名包或源码存在未提交更改的构建不能用于正式更新。
+
+安装助手在旧进程仍运行时获取安装锁，确认镜像中的新版及 ZIP 备份可用。未收到就绪信号，或笔记保存失败，旧进程继续运行。正常退出后才交换同一文件系统上的两个应用目录。若新版无法启动或在启动检查期间退出，助手会尝试回退。进程仍在时不强制结束它。检查 `~/Library/Application Support/XNook Backups/Updates/` 可找回旧应用。程序备份不包含用户数据库或配置。
+
+### 用已发布的安装包验证更新流程
+
+先从已校验的旧版 ZIP 解压一份 `X Nook.app` 到独立目录，准备更高版本的正式 DMG 和对应校验文件。以下路径由本机测试环境提供。测试使用临时应用副本，实际执行镜像挂载、签名验证、备份、交换和回退。启动结果由测试注入，不会打开这两个应用。
+
+```sh
+export XNOOK_TEST_PREVIOUS_APP="/path/to/old/X Nook.app"
+export XNOOK_TEST_UPDATE_DMG="/path/to/XNook-2.0.0.dmg"
+export XNOOK_TEST_UPDATE_VERSION=2.0.0
+export XNOOK_TEST_UPDATE_SHA256="$(awk 'NR==1 {print $1}' /path/to/SHA256SUMS-2.0.0.txt)"
+swift test --scratch-path "$(mktemp -d)" -Xswiftc -DXNOOK_DISABLE_PREVIEWS \
+  --filter 'OfficialReleaseTests|UpdateManagerTests|UpdateTransactionTests|SignedUpdateTests'
+```
+
 ## 校验本机安装包
 
 在准备安装的干净 Git 工作区构建。构建脚本会在签名前将源码提交写入应用，并在签名后输出整个应用包的 SHA-256 指纹和旁边的 `X Nook.app.provenance.json`。

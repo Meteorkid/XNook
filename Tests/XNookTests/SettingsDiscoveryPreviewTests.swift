@@ -41,7 +41,7 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 let permissions = SettingsPermissions(readCalendar: { calendarStatus }, readLoginItems: { loginStatus },
                     readAutomation: { _ in .notRunning })
                 let theme = ThemeManager(defaults: defaults)
-                let updates = UpdateManager(fetchReleaseData: { XCTFail("设置测试不得联网检查更新"); throw URLError(.notConnectedToInternet) })
+                let updates = UpdateManager(currentVersion: "2.0.0", fetchReleaseData: { XCTFail("设置测试不得联网检查更新"); throw URLError(.notConnectedToInternet) })
                 let geometry = SettingsGeometryRecord()
                 let receiver = ClaudeCompletionReceiver(deliver: { _ in XCTFail("设置预览不应接收事件") })
                 let host = NSHostingView(rootView: SettingsView(layoutDefaults: defaults, search: search,
@@ -58,6 +58,27 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 window.contentView = host
                 defer { theme.stopObservingSystemAppearance(); window.contentView = nil; window.close() }
                 let suffix = "\(language)-\(scheme == .dark ? "dark" : "light")"
+                settle(host)
+                search.selectPane(.about)
+                let release = try XCTUnwrap(OfficialReleases(tag: "v2.0.1"))
+                updates.applyCheckResult(.init(tagName: release.tag, htmlURL: release.page,
+                                               publishedAt: nil, assets: [], body: nil))
+                settle(host)
+                let area = try XCTUnwrap(geometry.frames["settingsViewport"])
+                let install = try XCTUnwrap(geometry.frames["installUpdate"])
+                XCTAssertTrue(area.contains(install))
+                XCTAssertGreaterThan(install.width, 65)
+                try capture(host, at: output.appendingPathComponent("update-available-\(suffix).png"))
+                updates.state = .installing(stage: UpdateInstaller.Stage.staging.title)
+                settle(host)
+                try capture(host, at: output.appendingPathComponent("update-verifying-\(suffix).png"))
+                updates.latestRelease = nil
+                updates.state = .failed(message: L10n.updateCheckFailed)
+                settle(host)
+                XCTAssertNil(geometry.frames["installUpdate"])
+                XCTAssertNotNil(geometry.frames["setting-openLatestRelease"])
+                try capture(host, at: output.appendingPathComponent("update-error-\(suffix).png"))
+                search.selectPane(.general)
                 settle(host)
                 for pane in SettingsPane.allCases {
                     let title = try XCTUnwrap(geometry.frames["settingsPaneTitle-" + pane.rawValue])
@@ -88,7 +109,7 @@ final class SettingsDiscoveryPreviewTests: XCTestCase {
                 let ids = ["panelBaseHeight", "lyricsOffset", "expandedInactivity", "permission-calendar",
                     "islandBackgroundStyle", "islandGlassDepth", "panelPlugins", "panelLayoutLibrary", "panelLayoutEditor", "panelAutoSize",
                     "activityNotificationsEnabled", "calendarReminderActivityEnabled", "claudeCompletionEnabled", "globalPanelShortcut",
-                    "showTaskInboxShortcut"]
+                    "showTaskInboxShortcut", "checkForUpdates"]
                 for id in ids {
                     // 在真实渲染树中切换页和目标，不能仅以索引中存在这个 ID 判定定位成功。
                     search.query = id

@@ -15,8 +15,8 @@ This guide covers the English interface of XNook 2.0.0 on macOS. The [Windows cl
 
 ## First launch
 
-1. On an Apple Silicon Mac running macOS 14 or later, download `XNook-2.0.0.dmg` and `SHA256SUMS-2.0.0.txt` from the [2.0 release](https://github.com/Meteorkid/XNook/releases/tag/v2.0.0).
-2. Put both files in the same folder. Open Terminal there and run `shasum -a 256 -c SHA256SUMS-2.0.0.txt`. Look for `OK`. If verification fails, stop and check the source before downloading again.
+1. On an Apple Silicon Mac running macOS 14 or later, download the matching `XNook-VERSION.dmg` and `SHA256SUMS-VERSION.txt` from the [latest stable release](https://github.com/Meteorkid/XNook/releases/latest).
+2. Put both files in the same folder. In Terminal, go to that folder and run `shasum -a 256 -c SHA256SUMS-VERSION.txt`, replacing `VERSION` with the numeric version you downloaded. Look for `OK`. If verification fails, stop and check the source before downloading again.
 3. Back up your existing app if you plan to roll back. Quit X Nook, open the DMG and drag `X Nook.app` into Applications. Eject the disk image. Launch the copy in Applications to keep permissions associated with the same installation.
 4. The official package is locally self-signed and has not been notarized by Apple. If macOS cannot verify the developer, check the app name, source and checksum before deciding whether to approve that individual app. Leave system-wide protections in place.
 5. Connect for the initial trial or enter your activation code when prompted. If the panel is hidden, use the grid icon in the menu bar to show X Nook or open **Settings → License**.
@@ -27,6 +27,18 @@ This guide covers the English interface of XNook 2.0.0 on macOS. The [Windows cl
 Version 2.0 uses the same layout, task and plug-in storage formats as 1.6.8. After updating, check your saved layouts, installed works and pin. XNook attempts to migrate older built-in plug-in records on first read. Preserve the originals if the app reports a storage error.
 
 **Before downgrading to 1.6.7 or earlier**, remove any installed CPU, memory, battery and network plug-ins in a version that supports them. Disabling leaves their records in the library, which the older app cannot read. If you already downgraded, reopen the newer app to remove the four system plug-ins.
+
+### Updating in the app
+
+**Version 2.0.0 and earlier need one manual upgrade.** If you only see **Open release page**, install a release that includes **Download and Install** using the steps above.
+
+1. Choose **Settings → About → Check for updates**. Automatic checks run at launch and every 24 hours. Downloads start only when you choose to install.
+2. Save your work and click **Download and Install**. Run the official app from Applications or your personal Applications folder. You can cancel during preparation.
+3. X Nook checks the checksum, signature and version, backs up the current app, then quits normally. The new version uses your existing layouts, tasks and plug-ins. The backup contains the application only.
+
+If the new app fails to launch or exits during the startup check, the helper tries to restore and reopen the previous version. If it is still starting, the helper keeps the backup and leaves the running process alone. To roll back manually, locate the ZIP in **Settings → About → Previous versions** or `~/Library/Application Support/XNook Backups/Updates/`, quit X Nook, extract it and replace the installed app.
+
+If GitHub is rate limiting checks or a connection times out, you can still open Releases in About. Stop if verification fails and download fresh copies of the official files.
 
 ## Controls and shortcuts
 

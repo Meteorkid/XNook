@@ -78,7 +78,22 @@ public struct UpdateTransaction: Sendable {
         guard helperIsReady, rename(ready.path, approved.path) == 0 else { throw UpdateFailure.helper }
     }
 
-    public func waitForExitAndActivate(parent: pid_t, isRunning: () -> Bool,
+    /// 父进程退出时，Launch Services 仍可能短暂列出它。仅等待这个旧 PID，
+    /// 其他实例一旦出现立即让位，不能替换用户刚刚重新打开的应用。
+    static func waitForPreviousExit(_ parent: pid_t, timeout: TimeInterval = 5,
+                                    runningPIDs: () -> [pid_t]) -> Bool {
+        guard parent > 1 else { return false }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        repeat {
+            let listed = runningPIDs()
+            guard listed.allSatisfy({ $0 == parent }) else { return false }
+            if listed.isEmpty, kill(parent, 0) != 0, errno == ESRCH { return true }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.025))
+        } while true
+    }
+
+    public func waitForExitAndActivate(parent: pid_t, runningPIDs: () -> [pid_t],
                                        launch: (URL) -> Launch) throws -> Outcome? {
         try validateVersions()
         try validateLocation()
@@ -99,7 +114,8 @@ public struct UpdateTransaction: Sendable {
                 Thread.sleep(forTimeInterval: 0.10)
             }
             guard ownsWorkspace, unlink(approved.path) == 0 else { return nil }
-            return activate(validate: UpdatePackage.verify, isRunning: isRunning, launch: launch)
+            guard Self.waitForPreviousExit(parent, runningPIDs: runningPIDs) else { return .manualRecovery }
+            return activate(validate: UpdatePackage.verify, isRunning: { !runningPIDs().isEmpty }, launch: launch)
         }
     }
 

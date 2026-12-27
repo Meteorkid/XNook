@@ -5,7 +5,7 @@ import XNookUpdateKit
 /// 等待启动完成并稳定运行，区分启动失败和仍在启动的应用。
 struct AppRelaunch {
     let identifier: String
-    var isRunning: Bool { !runningApps().isEmpty }
+    var runningPIDs: [pid_t] { runningApps().map(\.processIdentifier) }
 
     private func runningApps() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier: identifier)

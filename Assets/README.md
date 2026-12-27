@@ -10,6 +10,16 @@
 
 `Assets/app-icon.png` 用于项目介绍；应用打包使用的图标保留在 `Resources/`。
 
+## 2.0 使用手册截图
+
+以下截图使用 macOS 原生界面和隔离的示例内容。概览来自 `PanelLayoutTemplatesPreviewTests.testBilingualSixModuleOverview`，两个集市分别来自 `PanelPluginNativeTests` 和 `PanelLayoutLibraryViewTests`。
+
+| 画面 | 中文 | English |
+| --- | --- | --- |
+| 六组件概览 | [概览](screenshots/v2/overview-zh.png) | [Overview](screenshots/v2/overview-en.png) |
+| 官方插件目录 | [发现](screenshots/v2/catalog-zh.png) | [Discover](screenshots/v2/catalog-en.png) |
+| 四套精选布局 | [布局集市](screenshots/v2/gallery-zh.png) | [Gallery](screenshots/v2/gallery-en.png) |
+
 ## 历史截图与录屏
 
 | 日期 | 资料 |
@@ -23,5 +33,4 @@
 ## 其他演示入口
 
 - [NookFlow 网页交互演示](../NookFlow-Proposal.html)：保留根目录路径，供已有演示链接访问。
-- [面板过渡演示视频](../xnook-transition-demo.mp4)：保留在根目录的本地未跟踪资料，此链接仅在包含该视频的本地副本中可用。
-- [Trae 比赛原始素材](../trae比赛/)：本地资料目录，已由 Git 忽略，不进入仓库。
+- 面板过渡演示视频和比赛原始素材仅保留在作者本机，未随仓库分发。

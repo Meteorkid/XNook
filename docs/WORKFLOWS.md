@@ -2,11 +2,15 @@
 
 ## 运行
 
-需要 macOS 14+、已完成初始化的 Xcode 15+。
+安装正式版请看[使用手册](guide.zh-CN.md#第一次打开)。下文供维护者从仓库根目录构建。需要 macOS 14 或更高版本，以及含所需 SDK、已完成初始化的 Xcode 工具链。只做编译检查可使用 `swift build -Xswiftc -DXNOOK_DISABLE_PREVIEWS`。
+
+完整应用包需要通过环境变量提供与授权服务匹配的 Ed25519 公钥，格式为 32 字节原始公钥的 Base64。不要在应用内放入私钥。打包脚本会优先使用已配置的 XNook 本地签名身份，否则使用临时签名。
 
 ```sh
+test -n "$SOFTWARE_LICENSE_PUBLIC_KEY" || exit 1
+export XNOOK_BUILD_DIR="$(mktemp -d)"
 ./build-app.sh
-open '.build/X Nook.app'
+codesign --verify --deep --strict "$XNOOK_BUILD_DIR/X Nook.app"
 ```
 
 点击药丸或双指下滑展开。悬停展开默认关闭，可在设置中开启。顶部“概览”显示任务与常用工具；选择工具标签进入完整详情，窄面板改用下拉导航。面板宽度变化时自动调整列数，最大高度只限制视口，内容仍可滚动访问。
@@ -18,13 +22,15 @@ open '.build/X Nook.app'
 ```sh
 commit=$(git rev-parse HEAD)
 ./build-app.sh
-python3 scripts/verified-app-install.py --verify-only '.build/X Nook.app' \
+python3 scripts/verified-app-install.py --verify-only "$XNOOK_BUILD_DIR/X Nook.app" \
   --commit "$commit" --sha256 '<构建输出的 App SHA-256>'
 ```
 
 预期提交取自你准备安装的源码，预期哈希取自对应构建输出。校验会核对包内提交、当前本地 `main` 的历史、完整包指纹和签名。有需要时可用 `--require-commit` 加查指定修复。未提交改动或源码归档仍可用于开发构建，这类包会带不可用于验证安装的标记。
 
-实际更新时，退出 XNook，把同一命令的 `--verify-only` 改为 `--install`。脚本复验暂存包后替换 `/Applications/X Nook.app`，并输出旧包的备份位置。
+以上命令用于验证当前开发提交。若发布后主线又新增了 README、校验文件等提交，标签可能早于当前主线，脚本将拒绝该标签。正式版用户应核对对应 GitHub Release 的 DMG 和校验文件，按[安装指南](guide.zh-CN.md#第一次打开)操作。
+
+安装已通过开发校验的候选包前，先备份并退出 XNook。把同一命令的 `--verify-only` 改为 `--install`。脚本复验暂存包后替换 `/Applications/X Nook.app`，并输出旧包的备份位置。
 
 ## 操作流程
 
@@ -83,14 +89,22 @@ log stream --style compact --predicate 'subsystem == "com.meteorkid.xnook" AND c
 ## 验证
 
 ```sh
-swift test
-XNOOK_RENDER_UI=1 swift test --filter 'WorkflowPreviewTests|NotchWindowInteractionTests'
-XNOOK_BUILD_DMG=0 ./build-app.sh
-codesign --verify --deep --strict '.build/X Nook.app'
+scratch=$(mktemp -d)
+swift test --scratch-path "$scratch" -Xswiftc -DXNOOK_DISABLE_PREVIEWS
+XNOOK_RENDER_UI=1 XNOOK_UI_EVIDENCE_DIR="$scratch/evidence" \
+  swift test --scratch-path "$scratch" -Xswiftc -DXNOOK_DISABLE_PREVIEWS \
+  --filter 'WorkflowPreviewTests|NotchWindowInteractionTests|PanelPluginNativeTests|PanelLayoutLibraryViewTests'
 git diff --check
 ```
 
-普通测试使用临时目录、独立 UserDefaults suite、假书签和事件，不修改真实业务数据。带 `XNOOK_RENDER_UI=1` 的验证需要 WindowServer，用隐藏窗口渲染隔离样例，不激活真实应用。截图输出到 `/tmp/xnook-workflow-ui/`，涵盖 800pt / 160pt 概览、笔记列表与编辑、日历详情和历史区域。
+如果当前 XCTest 宿主无法创建文件访问书签，使用项目自带的临时签名宿主复测。脚本会在自己的临时目录编译并签名测试辅助应用。
+
+```sh
+./scripts/test-signed-bookmarks.sh --scratch-path "$scratch" \
+  -Xswiftc -DXNOOK_DISABLE_PREVIEWS --filter GifResourceTests
+```
+
+工作流测试使用临时目录、独立 UserDefaults suite、假书签和事件。带 `XNOOK_RENDER_UI=1` 的验证需要 WindowServer。上述工作流截图在 `$scratch/evidence/workflow`，覆盖 800pt / 160pt 概览、笔记列表与编辑、日历详情和历史区域。生成双语六组件概览时另选 `PanelLayoutTemplatesPreviewTests/testBilingualSixModuleOverview`，输出目录为测试进程当前工作目录下的 `.build/layout-profiles-20261026/ui`。
 
 人工检查重点：160pt 窄面板仍能滚动导航和内容；长标题不覆盖操作；笔记拖选与文件拖出不移动整个面板；开启减少动态效果后 GIF、果冻、磁吸和跑马灯停止；关联资料在结束任务和应用重启后仍可打开。
 
@@ -100,7 +114,7 @@ Command Line Tools 不带 Xcode 的预览宏插件，可以显式关闭编译期
 
 ```sh
 DEVELOPER_DIR=/Library/Developer/CommandLineTools \
-  ./build-app.sh -Xswiftc -DXNOOK_DISABLE_PREVIEWS
+  swift build --scratch-path "$(mktemp -d)" -Xswiftc -DXNOOK_DISABLE_PREVIEWS
 ```
 
 Xcode 中的预览默认保持启用。完整 XCTest 验证仍需要含 XCTest 的 Xcode 工具链；如果 Xcode 提示许可尚未确认，请由使用者打开 Xcode 查看并完成初始化后再运行测试。

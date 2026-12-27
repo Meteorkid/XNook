@@ -87,6 +87,20 @@ final class UpdateManagerTests: XCTestCase {
         XCTAssertTrue(UpdateManager.isRemoteVersionNewer("2.0.0", than: "1.9.9"))
     }
 
+    func testMajorReleaseAfter168SelectsMacInstallerAlongsideChecksum() throws {
+        let data = Data("""
+        {"tag_name":"v2.0.0","html_url":"https://github.com/Meteorkid/XNook/releases/tag/v2.0.0",
+         "published_at":"2026-12-27T00:00:00Z","assets":[
+           {"name":"SHA256SUMS-2.0.0.txt","browser_download_url":"https://example.com/SHA256SUMS-2.0.0.txt"},
+           {"name":"XNook-2.0.0.dmg","browser_download_url":"https://example.com/XNook-2.0.0.dmg"}]}
+        """.utf8)
+        let release = try UpdateManager.githubReleaseDecoder.decode(UpdateManager.ReleaseInfo.self, from: data)
+        XCTAssertEqual(release.normalizedVersion, "2.0.0")
+        XCTAssertTrue(UpdateManager.isRemoteVersionNewer(release.normalizedVersion, than: "1.6.8"))
+        XCTAssertFalse(UpdateManager.isRemoteVersionNewer("1.6.8", than: release.normalizedVersion))
+        XCTAssertEqual(release.dmgURL?.lastPathComponent, "XNook-2.0.0.dmg")
+    }
+
     func testRemoteNewerMinor() {
         XCTAssertTrue(UpdateManager.isRemoteVersionNewer("1.3.0", than: "1.2.9"))
     }

@@ -8,6 +8,63 @@ import XCTest
 /// 复用临时业务夹具和面板原生几何探针；不展示窗口，不连接个人数据。
 @MainActor
 final class PanelLayoutTemplatesPreviewTests: XCTestCase {
+    func testGuideLayoutUsesThreeVisibleModules() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let layout = try PanelLayoutPackage.read(from: root.appendingPathComponent("docs/examples/quiet-trio.xnook-layout.json"))
+        XCTAssertEqual(layout.configuration.visibleItems.map(\.id), [.media, .calendar, .tray])
+    }
+
+    /// 使用同一套六组件布局检查中英文首屏。所有数据均为本测试构造，可用于公开使用手册。
+    func testBilingualSixModuleOverview() throws {
+        #if !DEBUG
+        throw XCTSkip("双语概览布局检查需要 Debug 几何探针")
+        #endif
+        guard ProcessInfo.processInfo.environment["XNOOK_RENDER_UI"] == "1" else {
+            throw XCTSkip("使用 XNOOK_RENDER_UI=1 渲染双语六组件概览")
+        }
+        _ = NSApplication.shared
+        let original = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
+        for lang in ["zh", "en"] {
+            var args = original
+            args["appLanguage"] = lang
+            UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+            let zh = lang == "zh"
+            let events = zh ? ["设计周会", "海报定稿"] : ["Design review", "Poster handoff"]
+            let fixture = try WorkflowPreviewFixture(historyCount: 0, trayFileCount: 0,
+                calendarEventTitles: events, calendarDayOffset: 0)
+            defer { fixture.cleanUp() }
+            fixture.media.currentTitle = "Paper Moon"
+            fixture.media.currentArtist = "Studio Trio"
+            fixture.media.currentAlbum = "After Hours"
+            let notes = zh ? [("海报配色", "保留蓝色背景，试试米白色标题。"), ("展览清单", "打印导览图，确认展架尺寸。")]
+                           : [("Poster colors", "Try ivory type on a blue background."), ("Exhibit checklist", "Print maps and check the stands.")]
+            let documents = notes.map { NotesManager.Note(title: $0.0, content: $0.1, isMarkdown: false) }
+            try JSONEncoder().encode(documents).write(to: fixture.directory.appendingPathComponent("notes.json"))
+            fixture.notes.loadNotes()
+            let files = zh ? ["展览手册.pdf", "场地平面图.png"] : ["Exhibit guide.pdf", "Floor plan.png"]
+            fixture.tray.files = files.enumerated().map { index, name in
+                TrayManager.TrayFile(id: UUID(), bookmarkData: Data(), name: name,
+                    icon: index == 0 ? "doc.richtext" : "photo", size: (index + 1) * 245760, addedAt: .now)
+            }
+            for title in zh ? ["确认印刷时间", "整理摄影作品"] : ["Confirm print date", "Select photographs"] {
+                _ = try XCTUnwrap(fixture.focus.start(title: title))
+                XCTAssertTrue(fixture.focus.end())
+            }
+            _ = try XCTUnwrap(fixture.focus.start(title: zh ? "准备设计周会" : "Prep design review"))
+            let store = PanelLayoutStore(defaults: fixture.defaults)
+            let ids: [PanelModuleID] = [.media, .calendar, .tray, .notes, .currentTask, .recentTasks]
+            let configuration = PanelLayoutConfiguration(items: ids.enumerated().map { index, id in
+                PanelModulePlacement(id: id, column: (index % 3) * 4, row: (index / 3) * 4,
+                                     columns: 4, rows: 4, isVisible: true)
+            }, fitsContent: true)
+            try store.save(configuration)
+            try render(template: ("guide-" + lang, configuration), width: 992, populated: true,
+                       fixture: fixture, store: store, titles: events)
+        }
+    }
+
     func testRealTemplatesWithContentAndEmptyStateFitWithoutOverlappingNotchControls() throws {
         #if !DEBUG
         throw XCTSkip("真实面板几何探针需要 Debug 构建")
@@ -51,7 +108,7 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
     }
 
     private func render(template: (rawValue: String, configuration: PanelLayoutConfiguration), width: CGFloat, populated: Bool,
-                        fixture: WorkflowPreviewFixture, store: PanelLayoutStore) throws {
+                        fixture: WorkflowPreviewFixture, store: PanelLayoutStore, titles: [String]? = nil) throws {
         let model = TemplatePreviewModel(width: width)
         let record = TemplatePreviewRecord()
         let pending = PendingTaskCoordinator(pending: PendingTaskManager(
@@ -72,9 +129,10 @@ final class PanelLayoutTemplatesPreviewTests: XCTestCase {
         settle(host)
         if populated {
             let eventStore = EKEventStore()
-            fixture.calendar.upcomingEvents = (0..<6).map { index in
+            let eventTitles = titles ?? (1...6).map { "方案评审 \($0) · 组件与交互验收" }
+            fixture.calendar.upcomingEvents = eventTitles.enumerated().map { index, title in
                 let event = EKEvent(eventStore: eventStore)
-                event.title = "方案评审 \(index + 1) · 组件与交互验收"
+                event.title = title
                 event.startDate = Date().addingTimeInterval(TimeInterval(index * 1800 + 60))
                 event.endDate = event.startDate.addingTimeInterval(1200)
                 return event

@@ -2,12 +2,19 @@
 
 按用途查阅项目资料。产品介绍见[中文 README](../README_zh.md)和[英文 README](../README.md)，截图与录屏见[媒体索引](../Assets/README.md)。
 
+## 从这里开始
+
+- [2.0 中文使用手册](guide.zh-CN.md) · [English guide](guide.en.md) · [2.0 版本说明](releases/2.0.0.md)
+- [六个面板组件](guide.zh-CN.md#六个面板组件) · [任务与待办](guide.zh-CN.md#待办收件箱) · [六款官方插件](guide.zh-CN.md#插件集市)
+- [权限和数据](guide.zh-CN.md#权限和数据) · [故障排查](guide.zh-CN.md#故障排查) · [Windows 指南](../windows/README.md)
+
 ## 产品与架构
 
 - [架构说明](ARCHITECTURE.md)
 - [使用工作流](WORKFLOWS.md)
 - [布局集市和文件分享](layout-gallery.md)
-- [双城时钟与项目倒计时插件](native-plugins.md)
+- [官方插件和社区订阅](native-plugins.md)
+- [创作与导入插件](plugin-authoring.md) · [签名目录格式](plugin-catalog-format.md)
 - [路线图](ROADMAP.md)
 - [功能对比](COMPARISON.md)
 - [2026 年 11 月竞品研究](COMPETITIVE-RESEARCH-2026-11.md)
@@ -53,4 +60,4 @@
 
 ## 本地材料
 
-[Trae 比赛原始素材](../trae比赛/)和[软著申请材料](../软著申请材料/)保留在项目本地目录，已由 Git 忽略，不进入仓库。这两个链接仅在保存了对应资料的本地副本中可用。
+比赛原始素材和软著申请材料仅保留在作者本地，不随仓库分发。

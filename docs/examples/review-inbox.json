@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "source": "xnook-guide",
+      "id": "review-01",
+      "title": "整理评审材料 / Prepare review materials"
+    },
+    {
+      "source": "xnook-guide",
+      "id": "review-02",
+      "title": "发送会后记录 / Send meeting notes"
+    }
+  ]
+}

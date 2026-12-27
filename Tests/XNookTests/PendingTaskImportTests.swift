@@ -4,6 +4,18 @@ import XCTest
 
 @MainActor
 final class PendingTaskImportTests: XCTestCase {
+    func testGuideExampleAddsTwoItemsAndCanBeImportedAgain() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/examples/review-inbox.json"))
+        let manager = await pendingTaskManagerFixture(PendingTaskTestStorage())
+        let first = try await manager.importTasks(data: data, knownStartedIDs: [])
+        let second = try await manager.importTasks(data: data, knownStartedIDs: [])
+        XCTAssertEqual(first.map(\.outcome), [.added, .added])
+        XCTAssertEqual(second.map(\.outcome), [.duplicate, .duplicate])
+        XCTAssertEqual(manager.items.count, 2)
+    }
+
     func testValidFieldLimitsAndTrimmedTitleAreAccepted() async throws {
         let store = PendingTaskTestStorage()
         let manager = await pendingTaskManagerFixture(store)

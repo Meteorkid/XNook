@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/macOS-2.0.0-171717?logo=apple&logoColor=white" alt="macOS 2.0.0"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v2.0.1"><img src="https://img.shields.io/badge/macOS-2.0.1-171717?logo=apple&logoColor=white" alt="macOS 2.0.1"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20Pre--release-2563eb?logo=windows&logoColor=white" alt="Windows 0.5.1 Pre-release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--commercial-565260" alt="Source-available, non-commercial"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg"><strong>下载 macOS 版</strong></a> ·
+  <a href="https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg"><strong>下载 macOS 版</strong></a> ·
   <a href="docs/guide.zh-CN.md">使用手册</a> ·
   <a href="https://www.imagentx.top/zh/products/xnook">产品页</a> ·
   <a href="https://www.imagentx.top/zh/products/xnook/community">产品社区</a> ·
@@ -36,22 +36,21 @@
 
 | 平台 | 下载 | 适用环境 |
 | --- | --- | --- |
-| macOS 2.0.0 正式版 · 7.5 MiB | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon，macOS 14 或更高版本 |
+| macOS 2.0.1 正式版 | [XNook-2.0.1.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg) · [校验文件](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt) | Apple Silicon，macOS 14 或更高版本 |
 | Windows 0.5.1 预发布 | [x64 安装包](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [校验文件与 SBOM](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 或更高版本，WebView2 |
 
 <details>
-<summary>SHA-256 · macOS 2.0.0 / Windows 0.5.1</summary>
+<summary>SHA-256 · Windows 0.5.1</summary>
 
 ```text
-e500dd8089e00a79ef0197dd3b35e691cda726e460c4dcf55620b4f31aaaf75b  XNook-2.0.0.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
 </details>
 
-**从 1.6.8 升级**　2.0 将 1.x 的六组件、NookFlow 和插件体系作为一个完整版本发布，补齐中英文操作手册和示例。已有布局、任务、插件和常驻选择继续沿用。详细差异见 [2.0 版本说明](docs/releases/2.0.0.md)。
+**从 2.0.0 或更早版本升级**　先手动安装一次 [2.0.1](docs/releases/2.0.1.md)。后续版本可在「设置 → 关于」点击「下载并安装」，应用会校验安装包、备份旧版并重新启动。仅自动检查时不会下载或替换应用。
 
-1. 下载 DMG 和同版本校验文件，放在同一目录。进入该目录运行 `shasum -a 256 -c SHA256SUMS-2.0.0.txt`，确认文件显示 `OK`。
+1. 下载 DMG 和同版本校验文件，放在同一目录。进入该目录运行 `shasum -a 256 -c SHA256SUMS-2.0.1.txt`，确认文件显示 `OK`。
 2. 退出旧版，打开 DMG，将 `X Nook.app` 拖至「应用程序」，按提示替换。推出磁盘映像后从「应用程序」启动。官方包使用本地自签名，尚未经过 Apple 公证。
 3. 按提示联网开始试用或激活。单击小岛或将指针停在小岛上双指下滑。点齿轮打开设置，搜索功能名称可直达开关。
 4. 先试一次「快速记录 → 待办」，再试「设置 → 显示 → 插件集市 → 添加与管理」。默认无需配置订阅源或全局快捷键。
@@ -133,7 +132,7 @@ e500dd8089e00a79ef0197dd3b35e691cda726e460c4dcf55620b4f31aaaf75b  XNook-2.0.0.dm
 
 ## 平台、数据与授权
 
-| 能力 | macOS 2.0.0 | Windows 0.5.1 预发布 |
+| 能力 | macOS 2.0.1 | Windows 0.5.1 预发布 |
 | --- | --- | --- |
 | 面板 | SwiftUI + AppKit，适配刘海与菜单栏 | Tauri 2 + Rust + TypeScript，透明 Win32 窗口，默认画布 |
 | 媒体和日历 | Now Playing，Apple Music 与 Spotify 额外校准，EventKit 日历 | SMTC 播放会话，本地 `.ics` 或公网 HTTPS 日历订阅 |

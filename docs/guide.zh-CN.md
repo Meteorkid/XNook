@@ -1,8 +1,8 @@
 # XNook 2.0 使用手册
 
-[仓库首页](../README_zh.md) · [English](guide.en.md) · [版本说明](releases/2.0.0.md) · [问题反馈](https://github.com/Meteorkid/XNook/issues)
+[仓库首页](../README_zh.md) · [English](guide.en.md) · [版本说明](releases/2.0.1.md) · [问题反馈](https://github.com/Meteorkid/XNook/issues)
 
-本手册以 macOS 2.0.0 的中文界面为准。Windows 客户端独立发布，操作差异见 [Windows 使用说明](../windows/README.md)。
+本手册以 macOS 2.0.1 的中文界面为准。Windows 客户端独立发布，操作差异见 [Windows 使用说明](../windows/README.md)。
 
 | 想完成什么 | 从这里开始 |
 | --- | --- |

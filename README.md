@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/macOS-2.0.0-171717?logo=apple&logoColor=white" alt="macOS 2.0.0"></a>
+  <a href="https://github.com/Meteorkid/XNook/releases/tag/v2.0.1"><img src="https://img.shields.io/badge/macOS-2.0.1-171717?logo=apple&logoColor=white" alt="macOS 2.0.1"></a>
   <a href="https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1"><img src="https://img.shields.io/badge/Windows-0.5.1%20Pre--release-2563eb?logo=windows&logoColor=white" alt="Windows 0.5.1 Pre-release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--commercial-565260" alt="Source-available, non-commercial"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg"><strong>Download for Mac</strong></a> ·
   <a href="docs/guide.en.md">User guide</a> ·
   <a href="https://www.imagentx.top/en/products/xnook">Website</a> ·
   <a href="https://www.imagentx.top/en/products/xnook/community">Community</a> ·
@@ -36,22 +36,21 @@ Drop a presentation into the tray before a meeting. Start a task from the calend
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS 2.0.0 stable · 7.5 MiB | [XNook-2.0.0.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/XNook-2.0.0.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.0/SHA256SUMS-2.0.0.txt) | Apple Silicon, macOS 14 or later |
+| macOS 2.0.1 stable | [XNook-2.0.1.dmg](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/XNook-2.0.1.dmg) · [Checksum](https://github.com/Meteorkid/XNook/releases/download/v2.0.1/SHA256SUMS-2.0.1.txt) | Apple Silicon, macOS 14 or later |
 | Windows 0.5.1 pre-release | [x64 installer](https://github.com/Meteorkid/XNook/releases/download/windows-v0.5.1/XNook_0.5.1_x64-setup.exe) · [Checksums and SBOMs](https://github.com/Meteorkid/XNook/releases/tag/windows-v0.5.1) | Windows 10 1809 or later, WebView2 |
 
 <details>
-<summary>SHA-256 · macOS 2.0.0 / Windows 0.5.1</summary>
+<summary>SHA-256 · Windows 0.5.1</summary>
 
 ```text
-e500dd8089e00a79ef0197dd3b35e691cda726e460c4dcf55620b4f31aaaf75b  XNook-2.0.0.dmg
 0b37bdd5f08bb421c239990534b7c3b98bbff26770349975a973a27146558ebc  XNook_0.5.1_x64-setup.exe
 ```
 
 </details>
 
-**Coming from 1.6.8?** Version 2.0 brings the 1.x panel, NookFlow and plug-in features together with bilingual instructions, examples and a new screenshot guide. Your existing layouts, tasks, plug-ins and pin carry over. See [what changed in 2.0](docs/releases/2.0.0.md).
+**Upgrading from 2.0.0 or earlier?** Install [2.0.1](docs/releases/2.0.1.md) manually once. For future releases, choose **Settings → About → Download and Install**. X Nook verifies the package, backs up the app and restarts. Automatic checks only look for a new version.
 
-1. Download the DMG and the matching checksum file. From their folder, run `shasum -a 256 -c SHA256SUMS-2.0.0.txt` and look for `OK`.
+1. Download the DMG and the matching checksum file. From their folder, run `shasum -a 256 -c SHA256SUMS-2.0.1.txt` and look for `OK`.
 2. Quit X Nook. Open the disk image, drag `X Nook.app` to Applications and replace the old copy. Eject the disk image and launch the installed app. The macOS package is locally self-signed and has not been notarized by Apple.
 3. Connect to start the trial or enter an activation code. Click the island or scroll down over it with two fingers. Use the gear to open settings and search by feature name.
 4. Try **Quick capture** for a task, then open **Settings → Display → Plug-ins → Add & Manage**. You can use the official catalog without subscribing to a feed or setting a global shortcut.
@@ -133,7 +132,7 @@ The official catalog ships with the app. Visible cards share local readings. CPU
 
 ## Platforms, data and activation
 
-| Capability | macOS 2.0.0 | Windows 0.5.1 pre-release |
+| Capability | macOS 2.0.1 | Windows 0.5.1 pre-release |
 | --- | --- | --- |
 | Panel | SwiftUI and AppKit, notch and menu bar placement | Tauri 2, Rust and TypeScript, transparent Win32 window, canvas-first home |
 | Media and calendar | Now Playing, additional Music and Spotify calibration, EventKit | SMTC sessions, local `.ics` files or public HTTPS calendar subscriptions |

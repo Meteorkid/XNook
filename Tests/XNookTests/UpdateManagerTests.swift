@@ -273,6 +273,57 @@ final class UpdateManagerTests: XCTestCase {
         XCTAssertNil(release.dmgURL)
     }
 
+    @MainActor
+    func testUnifiedUpdateToggleDefaults() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "autoCheckForUpdates")
+        defaults.removeObject(forKey: "autoDownloadUpdates")
+        defaults.removeObject(forKey: "autoInstallUpdates")
+        let manager = UpdateManager(currentVersion: "2.0.2")
+        XCTAssertTrue(manager.autoCheckForUpdates)
+        XCTAssertTrue(manager.autoDownloadUpdates)
+        XCTAssertFalse(manager.autoInstallUpdates)
+    }
+
+    @MainActor
+    func testPrepareInBackgroundReusesTransactionAndHonorsIdleGate() async {
+        let manager = UpdateManager(currentVersion: "2.0.2")
+        manager.autoDownloadUpdates = true
+        manager.autoInstallUpdates = true
+        var idle = false
+        manager.isIdleForAutoInstall = { idle }
+
+        let targetVersion = "2.1.0"
+        manager.applyCheckResult(.init(
+            tagName: "v\(targetVersion)",
+            htmlURL: URL(string: "https://github.com/Meteorkid/XNook/releases/tag/v\(targetVersion)")!,
+            publishedAt: Date(),
+            assets: [],
+            body: nil
+        ))
+
+        let fakeApp = URL(fileURLWithPath: "/Applications/X Nook.app")
+        var prepareCalls = 0
+        var exitCalls = 0
+        let prepare: UpdateInstaller.Prepare = { release, installed, _ in
+            prepareCalls += 1
+            return UpdateTransaction(application: fakeApp, installedVersion: installed, targetVersion: release.version)
+        }
+
+        await manager.prepareUpdateInBackground(prepare: prepare, requestExit: { exitCalls += 1 })
+        XCTAssertEqual(prepareCalls, 1)
+        XCTAssertEqual(manager.state, .readyToInstall(version: targetVersion))
+        XCTAssertEqual(exitCalls, 0, "非空闲时不应触发自动安装重启")
+
+        idle = true
+        XCTAssertTrue(manager.attemptAutoInstallIfIdle(requestExit: { exitCalls += 1 }))
+        XCTAssertEqual(prepareCalls, 1, "空闲自动安装应复用已准备事务")
+        XCTAssertEqual(exitCalls, 1)
+
+        // 若手动触发未就绪，清理后状态恢复正常。
+        manager.discardPreparedUpdate()
+    }
+
     private func bumpedPatchVersion(from version: String) -> String {
         let parts = version.split(separator: ".").compactMap { Int($0) }
         guard !parts.isEmpty else { return "v1.0.1" }

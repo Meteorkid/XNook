@@ -57,6 +57,7 @@ final class UpdateManager {
         case checking
         case upToDate
         case updateAvailable(version: String)
+        case readyToInstall(version: String)
         case installing(stage: String)
         case failed(message: String)
     }
@@ -72,14 +73,38 @@ final class UpdateManager {
     var lastCheckedAt: Date?
     let currentVersion: String
 
-    /// 是否开启自动检查更新
+    /// 是否开启自动检查更新（默认开启）
     var autoCheckForUpdates: Bool {
         get { UserDefaults.standard.bool(forKey: "autoCheckForUpdates") }
         set { UserDefaults.standard.set(newValue, forKey: "autoCheckForUpdates") }
     }
 
+    /// 是否在发现新版后后台自动下载并验签（默认开启）
+    var autoDownloadUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoDownloadUpdates") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoDownloadUpdates") }
+    }
+
+    /// 是否在已验签就绪且空闲时自动安装并重启（默认关闭）
+    var autoInstallUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoInstallUpdates") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "autoInstallUpdates")
+            if newValue {
+                scheduleIdleInstallCheckIfNeeded()
+            } else {
+                stopIdleInstallTimer()
+            }
+        }
+    }
+
+    /// 由 AppDelegate 注入空闲判定（例如面板收起且无笔记编辑中）。默认 false 以保证 fail-safe。
+    @ObservationIgnored var isIdleForAutoInstall: () -> Bool = { false }
+
     @ObservationIgnored private let fetchRelease: () async throws -> ReleaseInfo
     @ObservationIgnored private var autoCheckTimer: Timer?
+    @ObservationIgnored private var idleInstallTimer: Timer?
+    @ObservationIgnored private var preparedTransaction: UpdateTransaction?
     @ObservationIgnored private var pending: UpdateTransaction?
     @ObservationIgnored private var activeInstall: UUID?
     private var preparation: Task<UpdateTransaction, Error>?
@@ -93,9 +118,11 @@ final class UpdateManager {
             }
             return try await OfficialReleases.latest()
         }
-        // 注册默认设置
+        // 注册统一三开关默认值：检查开、下载开、安装关。
         UserDefaults.standard.register(defaults: [
-            "autoCheckForUpdates": true
+            "autoCheckForUpdates": true,
+            "autoDownloadUpdates": true,
+            "autoInstallUpdates": false,
         ])
     }
 
@@ -104,24 +131,49 @@ final class UpdateManager {
         stopAutoCheck()
         guard autoCheckForUpdates else { return }
 
-        // 启动时立即检查一次
+        // 启动时立即检查一次，若开启自动下载则在后台静默完成验签准备。
         Task { @MainActor in
-            await checkForUpdates()
+            await checkForUpdatesAndMaybePrepare()
         }
 
         // 每 24 小时检查一次
         autoCheckTimer = Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.autoCheckForUpdates else { return }
-                await self.checkForUpdates()
+                await self.checkForUpdatesAndMaybePrepare()
             }
         }
     }
 
-    /// 停止自动检查
+    /// 停止自动检查与空闲安装定时器
     func stopAutoCheck() {
         autoCheckTimer?.invalidate()
         autoCheckTimer = nil
+        stopIdleInstallTimer()
+    }
+
+    private func stopIdleInstallTimer() {
+        idleInstallTimer?.invalidate()
+        idleInstallTimer = nil
+    }
+
+    private func scheduleIdleInstallCheckIfNeeded() {
+        stopIdleInstallTimer()
+        guard autoInstallUpdates, preparedTransaction != nil else { return }
+        idleInstallTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.attemptAutoInstallIfIdle()
+            }
+        }
+    }
+
+    /// 非更新重启退出时清理未提交的候选包，避免磁盘残留。
+    func discardPreparedUpdate() {
+        stopIdleInstallTimer()
+        if let prepared = preparedTransaction {
+            preparedTransaction = nil
+            prepared.discardCandidate()
+        }
     }
 
     nonisolated static func normalize(version: String) -> String {
@@ -173,9 +225,91 @@ final class UpdateManager {
         preparation?.cancel()
     }
 
+    /// 检查更新；若发现新版且开启「自动下载更新」，后台静默下载校验并进入 `.readyToInstall`。
+    func checkForUpdatesAndMaybePrepare(
+        prepare: @escaping UpdateInstaller.Prepare = UpdateInstaller.prepare,
+        requestExit: @MainActor @escaping () -> Void = { NSApp.terminate(nil) }
+    ) async {
+        await checkForUpdates()
+        guard autoDownloadUpdates, case .updateAvailable = state else { return }
+        await prepareUpdateInBackground(prepare: prepare, requestExit: requestExit)
+    }
+
+    /// 后台静默下载并验证更新包（含备份与更新助手就绪），不立即打断用户当前任务。
+    func prepareUpdateInBackground(
+        prepare: @escaping UpdateInstaller.Prepare = UpdateInstaller.prepare,
+        requestExit: @MainActor @escaping () -> Void = { NSApp.terminate(nil) }
+    ) async {
+        guard !isBusy, let release = availableUpdate else { return }
+        if let existing = preparedTransaction, existing.targetVersion == release.version {
+            state = .readyToInstall(version: release.version)
+            if autoInstallUpdates {
+                scheduleIdleInstallCheckIfNeeded()
+                attemptAutoInstallIfIdle(requestExit: requestExit)
+            }
+            return
+        }
+        discardPreparedUpdate()
+
+        let token = UUID()
+        activeInstall = token
+        state = .installing(stage: UpdateInstaller.Stage.checksum.title)
+        let report: UpdateInstaller.Progress = { [weak self] step in
+            Task { @MainActor in
+                guard let self, self.activeInstall == token, self.pending == nil else { return }
+                self.state = .installing(stage: step.title)
+            }
+        }
+        let task = Task { [currentVersion] in try await prepare(release, currentVersion, report) }
+        preparation = task
+        defer { activeInstall = nil; preparation = nil }
+        do {
+            let plan = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            guard !task.isCancelled else {
+                plan.discardCandidate()
+                throw CancellationError()
+            }
+            preparedTransaction = plan
+            state = .readyToInstall(version: release.version)
+            if autoInstallUpdates {
+                scheduleIdleInstallCheckIfNeeded()
+                attemptAutoInstallIfIdle(requestExit: requestExit)
+            }
+        } catch {
+            // 后台预下载失败时保持可手动重试，不打扰当前使用。
+            state = .updateAvailable(version: release.version)
+        }
+    }
+
+    /// 若已验签就绪且满足空闲门控，复用已准备好的更新事务直接进入重启安装流程。
+    @discardableResult
+    func attemptAutoInstallIfIdle(requestExit: @MainActor () -> Void = { NSApp.terminate(nil) }) -> Bool {
+        guard autoInstallUpdates, !isBusy,
+              case .readyToInstall = state,
+              let plan = preparedTransaction,
+              isIdleForAutoInstall() else {
+            return false
+        }
+        stopIdleInstallTimer()
+        preparedTransaction = nil
+        pending = plan
+        state = .installing(stage: UpdateInstaller.Stage.restart.title)
+        requestExit()
+        return true
+    }
+
     func installUpdate(prepare: @escaping UpdateInstaller.Prepare = UpdateInstaller.prepare,
                        requestExit: @MainActor () -> Void = { NSApp.terminate(nil) }) async {
         guard !isBusy, let release = availableUpdate else { return }
+        if let prepared = preparedTransaction, prepared.targetVersion == release.version {
+            stopIdleInstallTimer()
+            preparedTransaction = nil
+            pending = prepared
+            state = .installing(stage: UpdateInstaller.Stage.restart.title)
+            requestExit()
+            return
+        }
+        discardPreparedUpdate()
         let token = UUID()
         activeInstall = token
         state = .installing(stage: UpdateInstaller.Stage.checksum.title)

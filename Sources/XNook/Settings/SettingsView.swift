@@ -988,7 +988,7 @@ struct SettingsView: View {
                                 .controlSize(.small)
                                 .accessibilityIdentifier("cancelUpdate")
                             } else {
-                                Button(L10n.installUpdate) {
+                                Button(isReadyToInstallUpdate ? L10n.restartAndUpdate : L10n.installUpdate) {
                                     Task { await updateManager.installUpdate() }
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -1029,11 +1029,29 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                     }
                     dividerLine
+                    settingRow(L10n.autoDownloadUpdates, id: "autoDownloadUpdates",
+                              description: L10n.autoDownloadUpdatesDesc) {
+                        Toggle("", isOn: Binding(
+                            get: { updateManager.autoDownloadUpdates },
+                            set: { updateManager.autoDownloadUpdates = $0 }
+                        ))
+                        .toggleStyle(.switch)
+                    }
+                    dividerLine
+                    settingRow(L10n.autoInstallUpdates, id: "autoInstallUpdates",
+                              description: L10n.autoInstallUpdatesDesc) {
+                        Toggle("", isOn: Binding(
+                            get: { updateManager.autoInstallUpdates },
+                            set: { updateManager.autoInstallUpdates = $0 }
+                        ))
+                        .toggleStyle(.switch)
+                    }
+                    dividerLine
                     settingRow(L10n.checkForUpdates, id: "checkForUpdates",
                               description: L10n.checkForUpdatesDesc) {
                         Button(updateCheckButtonTitle) {
                             Task { @MainActor in
-                                await updateManager.checkForUpdates()
+                                await updateManager.checkForUpdatesAndMaybePrepare()
                             }
                         }
                         .font(.system(size: 12))
@@ -1225,6 +1243,11 @@ struct SettingsView: View {
         updateManager.state == .checking ? L10n.checkForUpdatesButtonChecking : L10n.checkForUpdates
     }
 
+    private var isReadyToInstallUpdate: Bool {
+        if case .readyToInstall = updateManager.state { return true }
+        return false
+    }
+
     private var updateStatusText: String {
         switch updateManager.state {
         case .idle:
@@ -1235,6 +1258,8 @@ struct SettingsView: View {
             return L10n.updateStatusUpToDate
         case .updateAvailable(let version):
             return L10n.updateStatusAvailable(version)
+        case .readyToInstall(let version):
+            return L10n.updateStatusReady(version)
         case .installing(let stage):
             return stage
         case .failed:
@@ -1246,6 +1271,8 @@ struct SettingsView: View {
         switch updateManager.state {
         case .failed(let message):
             return message
+        case .readyToInstall:
+            return L10n.updateReadyDetail
         case .installing:
             return L10n.updateInstallingDetail
         default:
@@ -1257,7 +1284,7 @@ struct SettingsView: View {
         switch updateManager.state {
         case .failed:
             return .red
-        case .updateAvailable:
+        case .updateAvailable, .readyToInstall:
             return .orange
         case .checking, .installing:
             return .blue

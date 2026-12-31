@@ -289,6 +289,21 @@ enum L10n {
     private static var automaticallyCheckForUpdatesDescription: String {
         localized(zh: "启动应用时自动检查是否有新版本。", en: "Automatically check for new versions when the app starts.")
     }
+    static var autoDownloadUpdates: String { localized(zh: "自动下载更新", en: "Auto download updates") }
+    static var autoDownloadUpdatesDesc: String { localized(
+        zh: "默认开。发现新版后在后台下载并完成校验，不打断当前使用。",
+        en: "On by default. Downloads and verifies updates in the background without interrupting you.") }
+    static var autoInstallUpdates: String { localized(zh: "自动安装更新", en: "Auto install updates") }
+    static var autoInstallUpdatesDesc: String { localized(
+        zh: "默认关。仅在小岛收起且无编辑中笔记时自动安装并重启。",
+        en: "Off by default. Installs and restarts only when the island is collapsed and no notes are being edited.") }
+    static var restartAndUpdate: String { localized(zh: "重启并更新", en: "Restart & Update") }
+    static func updateStatusReady(_ version: String) -> String {
+        localized(zh: "\(version) 已就绪", en: "\(version) ready to install")
+    }
+    static var updateReadyDetail: String { localized(
+        zh: "更新包已下载并通过校验。点上方按钮即可重启安装（保留配置与笔记）。",
+        en: "The update is downloaded and verified. Click above to restart and install while keeping settings and notes.") }
     static var openLatestRelease: String { localized(zh: "打开发布页", en: "Open release page") }
     static var openLatestReleaseDesc: String { localized(
         zh: "在浏览器中打开最新发布页，下载或查看更新说明。",

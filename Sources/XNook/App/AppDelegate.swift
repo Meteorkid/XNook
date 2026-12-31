@@ -215,6 +215,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         revealAfterAuthorization = false
         wasIslandVisibleWhenAuthorizationLocked = false
         scheduleInitialVisibilityResolution()
+        updateManager.isIdleForAutoInstall = { [weak self] in
+            guard let self else { return false }
+            let panelCollapsed = self.notchWindow == nil || self.notchWindow?.islandState == .collapsed
+            let notEditingNotes = self.notesManagerForTermination?.isEditing != true
+            return panelCollapsed && notEditingNotes && !self.updateManager.isBusy
+        }
         updateManager.startAutoCheck()
     }
 
@@ -619,7 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openPreferencesFromNotification()
         // 打开设置后自动检查更新
         Task { @MainActor in
-            await updateManager.checkForUpdates()
+            await updateManager.checkForUpdatesAndMaybePrepare()
         }
     }
 
@@ -642,6 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch updateManager.state {
         case .checking: item.title = L10n.checkForUpdatesButtonChecking
         case .updateAvailable(let version): item.title = L10n.updateStatusAvailable(version)
+        case .readyToInstall(let version): item.title = L10n.updateStatusReady(version)
         case .installing(let stage): item.title = stage
         default: item.title = L10n.checkForUpdates
         }
@@ -655,6 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LicenseManager.shared.stopMonitoring()
         LicenseExpiryWindowController.shared.close()
         updateManager.stopAutoCheck()
+        updateManager.discardPreparedUpdate()
         linkedIslandPreviewService?.stop()
         linkedIslandPreviewService = nil
         globalPanelShortcut.shutdown()

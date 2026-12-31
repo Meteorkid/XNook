@@ -4,7 +4,7 @@
 
 ## 从这里开始
 
-- [2.0 中文使用手册](guide.zh-CN.md) · [English guide](guide.en.md) · [2.0.2 更新说明](releases/2.0.2.md) · [2.0.1 更新说明](releases/2.0.1.md) · [2.0 版本说明](releases/2.0.0.md)
+- [2.1 中文使用手册](guide.zh-CN.md) · [English guide](guide.en.md) · [2.1.0 更新说明](releases/2.1.0.md) · [2.0.2 更新说明](releases/2.0.2.md) · [2.0.1 更新说明](releases/2.0.1.md) · [2.0 版本说明](releases/2.0.0.md)
 - [六个面板组件](guide.zh-CN.md#六个面板组件) · [任务与待办](guide.zh-CN.md#待办收件箱) · [六款官方插件](guide.zh-CN.md#插件集市)
 - [权限和数据](guide.zh-CN.md#权限和数据) · [故障排查](guide.zh-CN.md#故障排查) · [Windows 指南](../windows/README.md)
 

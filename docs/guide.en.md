@@ -1,8 +1,8 @@
 # XNook 2.0 user guide
 
-[Home](../README.md) · [简体中文](guide.zh-CN.md) · [Release notes](releases/2.0.2.md) · [Report an issue](https://github.com/Meteorkid/XNook/issues)
+[Home](../README.md) · [简体中文](guide.zh-CN.md) · [Release notes](releases/2.1.0.md) · [Report an issue](https://github.com/Meteorkid/XNook/issues)
 
-This guide covers the English interface of XNook 2.0.2 on macOS. The [Windows client](../windows/README.md) has its own releases and controls.
+This guide covers the English interface of XNook 2.1.0 on macOS. The [Windows client](../windows/README.md) has its own releases and controls.
 
 | Goal | Start here |
 | --- | --- |

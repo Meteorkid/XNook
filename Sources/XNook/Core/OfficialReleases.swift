@@ -3,6 +3,8 @@ import XNookUpdateKit
 
 /// 只信任本仓库的稳定版本。下载地址由版本生成，永不把远端提供的任意 URL 交给安装器。
 struct OfficialReleases: Equatable, Sendable {
+    static let siteLatestURL = URL(string: "https://www.imagentx.top/downloads/xnook/mac/latest.json")!
+    static let siteMacPrefix = "/downloads/xnook/mac/"
     static let latestPage = URL(string: "https://github.com/Meteorkid/XNook/releases/latest")!
     static let latestAPI = URL(string: "https://api.github.com/repos/Meteorkid/XNook/releases/latest")!
     private static let releases = latestPage.deletingLastPathComponent()
@@ -48,9 +50,62 @@ struct OfficialReleases: Equatable, Sendable {
 
     typealias Request = (URLRequest) async throws -> (Data, HTTPURLResponse)
 
+    private struct SiteLatestPayload: Decodable {
+        let tagName: String
+        let version: String
+        let dmgURL: URL
+        let checksumURL: URL
+
+        private enum CodingKeys: String, CodingKey {
+            case tagName = "tag_name"
+            case version
+            case dmgURL = "dmg_url"
+            case checksumURL = "checksum_url"
+        }
+    }
+
+    static func isAllowedSiteAsset(_ url: URL, expectedName: String) -> Bool {
+        url.scheme?.lowercased() == "https"
+            && url.host?.lowercased() == "www.imagentx.top"
+            && url.user == nil && url.password == nil && url.port == nil
+            && url.query == nil && url.fragment == nil
+            && url.path == siteMacPrefix + expectedName
+    }
+
+    static func parseSiteLatest(_ data: Data) -> UpdateManager.ReleaseInfo? {
+        guard let payload = try? JSONDecoder().decode(SiteLatestPayload.self, from: data),
+              let release = OfficialReleases(tag: payload.tagName),
+              release.version == payload.version,
+              isAllowedSiteAsset(payload.dmgURL, expectedName: release.dmgURL.lastPathComponent),
+              isAllowedSiteAsset(payload.checksumURL, expectedName: release.checksumURL.lastPathComponent) else {
+            return nil
+        }
+        let assets = [
+            UpdateManager.ReleaseInfo.Asset(name: payload.dmgURL.lastPathComponent, browserDownloadURL: payload.dmgURL),
+            UpdateManager.ReleaseInfo.Asset(name: payload.checksumURL.lastPathComponent, browserDownloadURL: payload.checksumURL),
+        ]
+        return .init(tagName: release.tag, htmlURL: release.page, publishedAt: nil, assets: assets, body: nil)
+    }
+
     @MainActor
     static func latest(request: Request = UpdateHTTP.metadata) async throws -> UpdateManager.ReleaseInfo {
-        // 正常路径不消耗 GitHub API 的匿名配额。部分网络不允许 HEAD，才改用 API。
+        // 优先直连官网自托管更新源（国内免代理），校验路径与文件名后再交由安装器做 SHA-256 与签名校验。
+        do {
+            var siteReq = UpdateHTTP.request(siteLatestURL)
+            siteReq.timeoutInterval = 6
+            siteReq.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await request(siteReq)
+            try check(response)
+            if response.url == siteLatestURL, let parsed = parseSiteLatest(data) {
+                return parsed
+            }
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+            try Task.checkCancellation()
+            if (error as? URLError)?.code == .notConnectedToInternet { throw error }
+        }
+
+        // 官网不可用时回退 GitHub：正常路径不消耗 API 的匿名配额。
         do {
             var head = UpdateHTTP.request(latestPage)
             head.httpMethod = "HEAD"
@@ -141,7 +196,9 @@ final class ReleaseRedirects: NSObject, URLSessionDownloadDelegate {
     }
 
     func permits(_ url: URL) -> Bool {
-        guard let asset else { return OfficialReleases.from(page: url) != nil }
+        guard let asset else {
+            return url == OfficialReleases.siteLatestURL || OfficialReleases.from(page: url) != nil
+        }
         if url == asset { return true }
         return url.scheme == "https" && url.user == nil && url.password == nil && url.port == nil
             && ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(url.host ?? "")
@@ -150,7 +207,8 @@ final class ReleaseRedirects: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        guard task.originalRequest?.url == (asset ?? OfficialReleases.latestPage),
+        let allowedOrigin = asset ?? OfficialReleases.latestPage
+        guard task.originalRequest?.url == allowedOrigin || (asset == nil && task.originalRequest?.url == OfficialReleases.siteLatestURL),
               let url = request.url, permits(url) else {
             completionHandler(nil)
             return

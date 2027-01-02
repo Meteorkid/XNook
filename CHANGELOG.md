@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.1.1 (2027-01-02)
+
+### 官网自托管更新源优先
+
+- `OfficialReleases.latest()` 优先直连 `https://www.imagentx.top/downloads/xnook/mac/latest.json`（严格校验 HTTPS 与 `/downloads/xnook/mac/` 路径及文件名），失败自动回退 GitHub HEAD → API；保留完整 SHA-256 与签名校验。
+
+[2.1.1 发布说明](docs/releases/2.1.1.md) · [中文使用手册](docs/guide.zh-CN.md) · [English guide](docs/guide.en.md)
+
 ## v2.1.0 (2026-12-31)
 
 - 与 X Island 3.2.0 统一三个自动更新开关：**自动检查更新（默认开）**、**自动下载更新（默认开）**、**自动安装更新（默认关，可选开启）**，并加入设置搜索索引与中英文文案。
